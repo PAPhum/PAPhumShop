@@ -12,6 +12,13 @@ function sweep(now: number) {
   for (const [key, bucket] of buckets) {
     if (bucket.resetAt <= now) buckets.delete(key);
   }
+
+  // ถ้ายังเต็มอยู่ ให้ไล่ลบตัวเก่าสุดออก เพื่อไม่ให้หน่วยความจำโตไม่จำกัด
+  while (buckets.size >= MAX_BUCKETS) {
+    const oldest = buckets.keys().next();
+    if (oldest.done) break;
+    buckets.delete(oldest.value);
+  }
 }
 
 export interface RateLimitResult {
@@ -45,10 +52,6 @@ export function checkRateLimit(
 
   existing.count += 1;
   return { ok: true, remaining: Math.max(0, limit - existing.count), retryAfter: 0 };
-}
-
-export function resetRateLimit(key: string) {
-  buckets.delete(key);
 }
 
 export function getClientIp(req: Request): string {

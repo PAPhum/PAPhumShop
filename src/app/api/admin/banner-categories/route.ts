@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import { revalidateTag } from 'next/cache';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
-import { dbErrorResponse } from '@/lib/api-error';
+import { dbErrorResponse, serverErrorResponse } from '@/lib/api-error';
+import { isR2PublicUrl } from '@/lib/r2';
 
 function makeSlug(name: string): string {
   const base = name
@@ -12,7 +13,22 @@ function makeSlug(name: string): string {
   return base || `cat-${Date.now()}`;
 }
 
+/** คืนค่า null หากไม่มีค่า, undefined หาก URL ไม่ผ่านการตรวจ */
+function parseLogoUrl(value: unknown): string | null | undefined {
+  const raw = value ? String(value).trim() : '';
+  if (!raw) return null;
+  return isR2PublicUrl(raw) ? raw : undefined;
+}
+
 export async function GET() {
+  try {
+    return await listCategories();
+  } catch (err) {
+    return serverErrorResponse('banner_categories.get', err);
+  }
+}
+
+async function listCategories() {
   const auth = await requireAdmin();
   if (!auth.ok) return auth.response;
 
@@ -54,15 +70,35 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  try {
+    return await createCategory(req);
+  } catch (err) {
+    return serverErrorResponse('banner_categories.post', err);
+  }
+}
+
+async function createCategory(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.ok) return auth.response;
 
   const { supabase } = auth.ctx;
 
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object') {
+    return jsonNoStore({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  }
+
   const name = String(body.name ?? '').trim();
   if (!name) {
     return jsonNoStore({ error: 'กรุณาระบุชื่อหมวดหมู่' }, { status: 400 });
+  }
+
+  const logoUrl = parseLogoUrl(body.logo_url);
+  if (logoUrl === undefined) {
+    return jsonNoStore(
+      { error: 'โลโก้ต้องเป็นไฟล์บนพื้นที่จัดเก็บของร้านเท่านั้น' },
+      { status: 400 }
+    );
   }
 
   const { data: maxRow } = await supabase
@@ -81,7 +117,7 @@ export async function POST(req: NextRequest) {
       name,
       slug: makeSlug(name),
       description: body.description ? String(body.description).trim() : null,
-      logo_url: body.logo_url ? String(body.logo_url).trim() : null,
+      logo_url: logoUrl,
       sort_order: nextOrder,
       hide_preview: Boolean(body.hide_preview),
     })
@@ -98,15 +134,28 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  try {
+    return await updateCategory(req);
+  } catch (err) {
+    return serverErrorResponse('banner_categories.patch', err);
+  }
+}
+
+async function updateCategory(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.ok) return auth.response;
 
   const { supabase } = auth.ctx;
 
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object') {
+    return jsonNoStore({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  }
 
   if (body.action === 'reorder' && Array.isArray(body.orderedIds)) {
-    const ids = body.orderedIds as string[];
+    const ids: string[] = body.orderedIds
+      .slice(0, 200)
+      .map((value: unknown) => String(value));
     await Promise.all(
       ids.map((id, idx) =>
         supabase
@@ -126,10 +175,18 @@ export async function PATCH(req: NextRequest) {
     return jsonNoStore({ error: 'ข้อมูลไม่ครบถ้วน' }, { status: 400 });
   }
 
+  const logoUrl = parseLogoUrl(body.logo_url);
+  if (logoUrl === undefined) {
+    return jsonNoStore(
+      { error: 'โลโก้ต้องเป็นไฟล์บนพื้นที่จัดเก็บของร้านเท่านั้น' },
+      { status: 400 }
+    );
+  }
+
   const updatePayload: Record<string, unknown> = {
     name,
     description: body.description ? String(body.description).trim() : null,
-    logo_url: body.logo_url ? String(body.logo_url).trim() : null,
+    logo_url: logoUrl,
   };
 
   if (typeof body.hide_preview === 'boolean') {
@@ -153,6 +210,14 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  try {
+    return await deleteCategory(req);
+  } catch (err) {
+    return serverErrorResponse('banner_categories.delete', err);
+  }
+}
+
+async function deleteCategory(req: NextRequest) {
   const auth = await requireAdmin({ ownerOnly: true });
   if (!auth.ok) return auth.response;
 
@@ -162,6 +227,41 @@ export async function DELETE(req: NextRequest) {
   const id = searchParams.get('id');
   if (!id) {
     return jsonNoStore({ error: 'Missing id' }, { status: 400 });
+  }
+
+  // ตัดหมวดหมู่ออกจากผลงานก่อน เพื่อไม่ให้เหลือ id ที่ไม่มีอยู่จริงใน category_ids
+  const { data: affected } = await supabase
+    .from('banners')
+    .select('id, category_id, category_ids, pinned_category_ids, pin_orders')
+    .contains('category_ids', [id]);
+
+  if (affected && affected.length > 0) {
+    await Promise.all(
+      affected.map((row) => {
+        const nextCategoryIds = (row.category_ids ?? []).filter(
+          (catId: string) => catId !== id
+        );
+        const nextPinned = (row.pinned_category_ids ?? []).filter(
+          (catId: string) => catId !== id
+        );
+        const nextPinOrders: Record<string, number> = {
+          ...((row.pin_orders ?? {}) as Record<string, number>),
+        };
+        delete nextPinOrders[id];
+
+        return supabase
+          .from('banners')
+          .update({
+            category_ids: nextCategoryIds,
+            category_id:
+              row.category_id === id ? nextCategoryIds[0] ?? null : row.category_id,
+            pinned_category_ids: nextPinned,
+            pin_orders: nextPinOrders,
+            is_pinned: nextPinned.length > 0,
+          })
+          .eq('id', row.id);
+      })
+    );
   }
 
   const { error } = await supabase

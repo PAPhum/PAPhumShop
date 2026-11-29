@@ -1,60 +1,79 @@
-import type { NextConfig } from "next";
+import type { NextConfig } from 'next';
+
+/** host ของ R2 ที่อนุญาตให้ next/image optimize (อ่านจาก env เดียวกับที่ใช้สร้าง URL) */
+function resolveR2PublicHost(): string {
+  try {
+    return new URL(process.env.R2_PUBLIC_URL ?? '').hostname;
+  } catch {
+    return 'localhost';
+  }
+}
 
 const nextConfig: NextConfig = {
-  /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
   images: {
-    formats: ["image/avif", "image/webp"],
+    formats: ['image/avif', 'image/webp'],
     remotePatterns: [
       {
-        protocol: "https",
-        hostname: "pub-a4f6e5ad0c7d4b4195b80612e4e42779.r2.dev",
-        pathname: "/**",
+        protocol: 'https',
+        hostname: resolveR2PublicHost(),
+        pathname: '/**',
       },
     ],
   },
   turbopack: {
     rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
+      '*.css': {
+        loaders: ['@tailwindcss/turbopack'],
+        as: '*.css',
       },
     },
   },
+  async redirects() {
+    return [{ source: '/', destination: '/store', permanent: true }];
+  },
   async headers() {
     const securityHeaders = [
-      { key: "X-Content-Type-Options", value: "nosniff" },
-      { key: "X-Frame-Options", value: "DENY" },
-      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+      { key: 'X-Frame-Options', value: 'DENY' },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
       {
-        key: "Permissions-Policy",
-        value: "camera=(), microphone=(), geolocation=(), payment=()",
+        key: 'Permissions-Policy',
+        value: 'camera=(), microphone=(), geolocation=(), payment=()',
       },
-      { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
-      { key: "X-DNS-Prefetch-Control", value: "off" },
+      { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+      { key: 'X-DNS-Prefetch-Control', value: 'off' },
       {
-        key: "Strict-Transport-Security",
-        value: "max-age=63072000; includeSubDomains; preload",
+        key: 'Strict-Transport-Security',
+        value: 'max-age=63072000; includeSubDomains; preload',
       },
     ];
 
     return [
       {
-        source: "/:path*",
+        source: '/:path*',
         headers: securityHeaders,
       },
       {
-        source: "/api/admin/:path*",
+        source: '/api/admin/:path*',
         headers: [
-          { key: "Cache-Control", value: "no-store, max-age=0" },
+          { key: 'Cache-Control', value: 'no-store, max-age=0' },
           ...securityHeaders,
         ],
       },
       {
-        source: "/api/deliver/:path*",
+        source: '/api/deliver/:path*',
         headers: [
-          { key: "Cache-Control", value: "no-store, max-age=0" },
+          { key: 'Cache-Control', value: 'no-store, max-age=0' },
+          ...securityHeaders,
+        ],
+      },
+      {
+        source: '/deliver/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'no-store, max-age=0' },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
           ...securityHeaders,
         ],
       },

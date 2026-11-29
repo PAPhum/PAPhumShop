@@ -3,30 +3,9 @@ import { revalidateTag } from 'next/cache';
 import { AccountStatus } from '@/types/database';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
 import { dbErrorResponse, serverErrorResponse } from '@/lib/api-error';
+import { isR2PublicUrl, normalizeR2ImageUrls } from '@/lib/r2';
 
-const VALID_STATUSES: AccountStatus[] = ['Available', 'Installment', 'SoldOut'];
-
-export async function GET() {
-  try {
-    const auth = await requireAdmin({ ownerOnly: true });
-    if (!auth.ok) return auth.response;
-
-    const { supabase } = auth.ctx;
-
-    const { data, error } = await supabase
-      .from('accounts_public')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      return dbErrorResponse('accounts.list', error, 500);
-    }
-
-    return jsonNoStore({ accounts: data ?? [] });
-  } catch (err) {
-    return serverErrorResponse('accounts.get', err);
-  }
-}
+const VALID_STATUSES: AccountStatus[] = ['Available', 'SoldOut'];
 
 export async function POST(req: NextRequest) {
   try {
@@ -50,6 +29,21 @@ export async function POST(req: NextRequest) {
       return jsonNoStore({ error: 'กรุณาอัปโหลดรูปป้ายหลักก่อนบันทึก' }, { status: 400 });
     }
 
+    if (!isR2PublicUrl(mainImageUrl)) {
+      return jsonNoStore(
+        { error: 'รูปป้ายหลักต้องเป็นไฟล์บนพื้นที่จัดเก็บของร้านเท่านั้น' },
+        { status: 400 }
+      );
+    }
+
+    const galleryUrls = normalizeR2ImageUrls(body.gallery_urls ?? []);
+    if (galleryUrls === null) {
+      return jsonNoStore(
+        { error: 'รูปในแกลเลอรีต้องเป็นไฟล์บนพื้นที่จัดเก็บของร้าน (ไม่เกิน 20 รูป)' },
+        { status: 400 }
+      );
+    }
+
     const status: AccountStatus = VALID_STATUSES.includes(body.status)
       ? body.status
       : 'Available';
@@ -68,7 +62,7 @@ export async function POST(req: NextRequest) {
       tags: Array.isArray(body.tags) ? body.tags : [],
       description: body.description ? String(body.description) : null,
       main_image_url: mainImageUrl,
-      gallery_urls: Array.isArray(body.gallery_urls) ? body.gallery_urls : [],
+      gallery_urls: galleryUrls,
       updated_at: now,
     };
 
