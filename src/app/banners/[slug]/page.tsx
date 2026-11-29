@@ -12,12 +12,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  let decodedSlug = '';
-  try {
-    decodedSlug = decodeURIComponent(slug).trim();
-  } catch {
-    return { title: 'ผลงานออกแบบ | PAPhum Studio' };
-  }
+  const decodedSlug = slug.trim();
 
   const result = await getCachedBannerCategoryPage(decodedSlug, 1, 1);
   if (!result) {
@@ -52,29 +47,33 @@ async function CategoryDetailLoader({
   const { slug } = await paramsPromise;
   const { page: pageParam } = await searchParamsPromise;
 
-  let decodedSlug = '';
-  try {
-    decodedSlug = decodeURIComponent(slug).trim();
-  } catch {
-    notFound();
-  }
+  const decodedSlug = slug.trim();
 
   if (!decodedSlug) {
     notFound();
   }
 
-  const currentPage = Math.max(1, Number(pageParam) || 1);
-  const result = await getCachedBannerCategoryPage(
+  const requestedPage = Math.max(1, Number(pageParam) || 1);
+  const firstResult = await getCachedBannerCategoryPage(
     decodedSlug,
-    currentPage,
+    requestedPage,
     PAGE_SIZE
   );
+
+  if (!firstResult) {
+    notFound();
+  }
+
+  const totalPages = Math.max(1, Math.ceil(firstResult.totalCount / PAGE_SIZE));
+  const currentPage = Math.min(requestedPage, totalPages);
+  const result =
+    currentPage === requestedPage
+      ? firstResult
+      : await getCachedBannerCategoryPage(decodedSlug, currentPage, PAGE_SIZE);
 
   if (!result) {
     notFound();
   }
-
-  const totalPages = Math.max(1, Math.ceil(result.totalCount / PAGE_SIZE));
 
   return (
     <BannerCategoryDetailClient

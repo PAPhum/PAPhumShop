@@ -15,12 +15,7 @@ export async function generateMetadata({
   params,
 }: AccountPageProps): Promise<Metadata> {
   const { code } = await params;
-  let decodedCode = '';
-  try {
-    decodedCode = decodeURIComponent(code).trim();
-  } catch {
-    return { title: 'ไม่พบข้อมูลไอดี | PAPhum Shop' };
-  }
+  const decodedCode = code.trim();
 
   const account = await getCachedAccountByCode(decodedCode);
   if (!account) {
@@ -49,13 +44,7 @@ async function AccountDetailLoader({
   params: Promise<{ code: string }>;
 }) {
   const { code } = await params;
-
-  let decodedCode = '';
-  try {
-    decodedCode = decodeURIComponent(code).trim();
-  } catch {
-    notFound();
-  }
+  const decodedCode = code.trim();
 
   if (!decodedCode) {
     notFound();

@@ -134,9 +134,15 @@ export default function AccountDetailClient({
       `งวดละ ${calculation.amountPerPeriod.toLocaleString('en-US')} บาท`,
     ].join('\n');
 
-    await navigator.clipboard.writeText(text);
-    setCopiedSummary(true);
-    setTimeout(() => setCopiedSummary(false), 2500);
+    await navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopiedSummary(true);
+        setTimeout(() => setCopiedSummary(false), 2500);
+      })
+      .catch(() => {
+        setCopiedSummary(false);
+      });
   };
 
   return (

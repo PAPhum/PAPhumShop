@@ -43,7 +43,6 @@ type AdminTab = 'accounts' | 'banners' | 'settings' | 'logs';
 
 const STATUS_BADGE_STYLES: Record<AccountStatus, string> = {
   Available: 'border-[#93C5FD]/35 bg-[#93C5FD]/15 text-[#93C5FD]',
-  Installment: 'border-amber-500/35 bg-amber-500/15 text-amber-300',
   SoldOut: 'border-red-500/35 bg-red-500/15 text-red-300',
 };
 
@@ -105,6 +104,7 @@ export default function AdminDashboardClient({
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
   const [settingsSaved, setSettingsSaved] = useState<boolean>(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const filteredAccounts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -122,7 +122,6 @@ export default function AdminDashboardClient({
 
   const summary = useMemo(() => {
     let availableCount = 0;
-    let installmentCount = 0;
     let soldOutCount = 0;
     let availableTotalValue = 0;
     let allTotalValue = 0;
@@ -133,8 +132,6 @@ export default function AdminDashboardClient({
       if (acc.status === 'Available') {
         availableCount += 1;
         availableTotalValue += p;
-      } else if (acc.status === 'Installment') {
-        installmentCount += 1;
       } else if (acc.status === 'SoldOut') {
         soldOutCount += 1;
       }
@@ -143,7 +140,6 @@ export default function AdminDashboardClient({
     return {
       ALL: accounts.length,
       Available: availableCount,
-      Installment: installmentCount,
       SoldOut: soldOutCount,
       availableTotalValue,
       allTotalValue,
@@ -165,14 +161,21 @@ export default function AdminDashboardClient({
       prev.map((a) => (a.id === accountId ? { ...a, status: nextStatus } : a))
     );
 
-    const res = await fetch(`/api/admin/accounts/${accountId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ quickStatusOnly: true, status: nextStatus }),
-    });
+    try {
+      const res = await fetch(`/api/admin/accounts/${accountId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quickStatusOnly: true, status: nextStatus }),
+      });
 
-    if (!res.ok) {
+      if (!res.ok) {
+        setAccounts(previous);
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error ?? 'เปลี่ยนสถานะไม่สำเร็จ');
+      }
+    } catch {
       setAccounts(previous);
+      setActionError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
     }
   };
 
@@ -181,12 +184,20 @@ export default function AdminDashboardClient({
       return;
     }
 
-    const res = await fetch(`/api/admin/accounts/${acc.id}`, {
-      method: 'DELETE',
-    });
+    try {
+      const res = await fetch(`/api/admin/accounts/${acc.id}`, {
+        method: 'DELETE',
+      });
 
-    if (res.ok) {
-      setAccounts((prev) => prev.filter((item) => item.id !== acc.id));
+      if (res.ok) {
+        setAccounts((prev) => prev.filter((item) => item.id !== acc.id));
+        return;
+      }
+
+      const data = await res.json().catch(() => ({}));
+      setActionError(data.error ?? 'ลบไอดีไม่สำเร็จ');
+    } catch {
+      setActionError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
     }
   };
 
@@ -211,6 +222,8 @@ export default function AdminDashboardClient({
       }
       setSettingsSaved(true);
       setTimeout(() => setSettingsSaved(false), 3000);
+    } catch {
+      setSettingsError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
     } finally {
       setSavingSettings(false);
     }
@@ -222,7 +235,9 @@ export default function AdminDashboardClient({
       <div className="frost-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 sm:p-5">
         <div className="flex items-center gap-3">
           <img
-            src="/me.jpg"
+            src="/me.webp"
+            width={200}
+            height={200}
             alt="PAPhum"
             className="h-10 w-10 rounded-xl border border-[#93C5FD]/35 object-cover object-top"
           />
@@ -313,6 +328,12 @@ export default function AdminDashboardClient({
         )}
       </div>
 
+      {actionError && (
+        <p className="rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
+          {actionError}
+        </p>
+      )}
+
       {/* แท็บที่ 1: จัดการไอดีเกม */}
       {isOwner && activeTab === 'accounts' && (
         <div className="space-y-4">
@@ -322,12 +343,6 @@ export default function AdminDashboardClient({
               <p className="text-[11px] text-zinc-400">พร้อมขาย</p>
               <p className="mt-1 text-lg font-bold tabular-nums text-[#93C5FD]">
                 {summary.Available} ไอดี
-              </p>
-            </div>
-            <div className="frost-card rounded-2xl p-3.5">
-              <p className="text-[11px] text-zinc-400">ติดผ่อน</p>
-              <p className="mt-1 text-lg font-bold tabular-nums text-amber-300">
-                {summary.Installment} ไอดี
               </p>
             </div>
             <div className="frost-card rounded-2xl p-3.5">
@@ -370,11 +385,10 @@ export default function AdminDashboardClient({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
               {(
                 [
                   { key: 'Available', label: 'Available' },
-                  { key: 'Installment', label: 'Installment' },
                   { key: 'SoldOut', label: 'SoldOut' },
                 ] as const
               ).map((tab) => (
@@ -435,12 +449,6 @@ export default function AdminDashboardClient({
                             className="bg-[#12141C] text-[#93C5FD]"
                           >
                             Available
-                          </option>
-                          <option
-                            value="Installment"
-                            className="bg-[#12141C] text-amber-300"
-                          >
-                            Installment
                           </option>
                           <option
                             value="SoldOut"

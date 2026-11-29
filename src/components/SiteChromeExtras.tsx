@@ -77,7 +77,9 @@ export default function SiteChromeExtras() {
           <div className="space-y-2">
             <div className="flex items-center gap-2.5">
               <img
-                src="/me.jpg"
+                src="/me.webp"
+            width={200}
+            height={200}
                 alt="PAPhum"
                 className="h-9 w-9 shrink-0 rounded-xl border border-[#93C5FD]/40 object-cover object-top"
               />

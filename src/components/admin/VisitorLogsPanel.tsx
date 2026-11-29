@@ -69,9 +69,11 @@ export default function VisitorLogsPanel() {
   const [activeQuery, setActiveQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchLogs = useCallback(async (targetPage: number, q: string) => {
     setLoading(true);
+    setLoadError(null);
     try {
       const params = new URLSearchParams({
         page: String(targetPage),
@@ -81,12 +83,19 @@ export default function VisitorLogsPanel() {
       const res = await fetch(`/api/admin/visitor-logs?${params.toString()}`, {
         cache: 'no-store',
       });
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setLoadError(data.error ?? 'โหลดข้อมูลผู้เข้าชมไม่สำเร็จ');
+        return;
+      }
+
       setStats(data.stats ?? { today: 0, last7Days: 0, total30Days: 0 });
       setLogs(data.logs ?? []);
       setTotalFiltered(data.totalFiltered ?? 0);
       setPageSize(data.pageSize ?? 25);
+    } catch {
+      setLoadError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
     } finally {
       setLoading(false);
     }
@@ -105,14 +114,20 @@ export default function VisitorLogsPanel() {
   const handleClearAll = async () => {
     if (!window.confirm('ล้างประวัติผู้เข้าชมทั้งหมดออกจากระบบ?')) return;
     setClearing(true);
+    setLoadError(null);
     try {
       const res = await fetch('/api/admin/visitor-logs', { method: 'DELETE' });
-      if (res.ok) {
-        setPage(1);
-        setActiveQuery('');
-        setSearchInput('');
-        await fetchLogs(1, '');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoadError(data.error ?? 'ล้าง Log ไม่สำเร็จ');
+        return;
       }
+      setPage(1);
+      setActiveQuery('');
+      setSearchInput('');
+      await fetchLogs(1, '');
+    } catch {
+      setLoadError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
     } finally {
       setClearing(false);
     }
@@ -137,7 +152,7 @@ export default function VisitorLogsPanel() {
           </p>
         </div>
         <div className="frost-card rounded-2xl p-3.5">
-          <p className="text-[11px] text-zinc-400">สะสม (30 วัน)</p>
+          <p className="text-[11px] text-zinc-400">สะสมทั้งหมด</p>
           <p className="mt-1 text-lg font-bold tabular-nums text-zinc-300">
             {stats.total30Days.toLocaleString('en-US')} คน
           </p>
@@ -206,6 +221,12 @@ export default function VisitorLogsPanel() {
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center text-zinc-400">
                     กำลังโหลดข้อมูลผู้เข้าชม...
+                  </td>
+                </tr>
+              ) : loadError ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-10 text-center text-red-400">
+                    {loadError}
                   </td>
                 </tr>
               ) : logs.length === 0 ? (

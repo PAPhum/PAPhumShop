@@ -82,6 +82,7 @@ export default function BannerCategoryManager({
   const [loadingBanners, setLoadingBanners] = useState(false);
   const [pinBusyId, setPinBusyId] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [panelError, setPanelError] = useState<string | null>(null);
 
   const [modalSearch, setModalSearch] = useState('');
   const [modalFilter, setModalFilter] = useState<'ALL' | 'PINNED' | 'UNPINNED'>(
@@ -109,13 +110,20 @@ export default function BannerCategoryManager({
 
   const loadCategories = async () => {
     setLoading(true);
+    setPanelError(null);
     try {
       const res = await fetch('/api/admin/banner-categories');
-      const data = await res.json();
-      if (res.ok && data.categories) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPanelError(data.error ?? 'โหลดหมวดหมู่ไม่สำเร็จ');
+        return;
+      }
+      if (data.categories) {
         setRows(data.categories);
         onCategoriesUpdated(data.categories);
       }
+    } catch {
+      setPanelError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
     } finally {
       setLoading(false);
     }
@@ -142,6 +150,7 @@ export default function BannerCategoryManager({
     e.preventDefault();
     if (!newName.trim()) return;
     setCreating(true);
+    setPanelError(null);
     try {
       let logoUrl: string | null = null;
       if (newLogoFile) {
@@ -158,12 +167,20 @@ export default function BannerCategoryManager({
         }),
       });
 
-      if (res.ok) {
-        setNewName('');
-        setNewDesc('');
-        setNewLogoFile(null);
-        await loadCategories();
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setPanelError(data.error ?? 'สร้างหมวดหมู่ไม่สำเร็จ');
+        return;
       }
+
+      setNewName('');
+      setNewDesc('');
+      setNewLogoFile(null);
+      await loadCategories();
+    } catch (err) {
+      setPanelError(
+        err instanceof Error ? err.message : 'สร้างหมวดหมู่ไม่สำเร็จ'
+      );
     } finally {
       setCreating(false);
     }
@@ -172,14 +189,21 @@ export default function BannerCategoryManager({
   const persistRowOrder = async (nextRows: CategoryAdminRow[]) => {
     setRows(nextRows);
     onCategoriesUpdated(nextRows);
-    await fetch('/api/admin/banner-categories', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'reorder',
-        orderedIds: nextRows.map((r) => r.id),
-      }),
-    });
+    try {
+      const res = await fetch('/api/admin/banner-categories', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reorder',
+          orderedIds: nextRows.map((r) => r.id),
+        }),
+      });
+      if (!res.ok) {
+        setPanelError('บันทึกลำดับหมวดหมู่ไม่สำเร็จ');
+      }
+    } catch {
+      setPanelError('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
+    }
   };
 
   const moveRow = async (index: number, direction: -1 | 1) => {
@@ -414,10 +438,15 @@ export default function BannerCategoryManager({
     }
   };
 
-  const handleMovePinned = async (pinnedIndex: number, direction: -1 | 1) => {
+  const handleMovePinned = async (bannerId: string, direction: -1 | 1) => {
     if (!selectedCategory) return;
     const pinnedList = categoryBanners.filter((b) => b.is_pinned);
     const unpinnedList = categoryBanners.filter((b) => !b.is_pinned);
+
+    // ใช้ id เป็นตัวอ้างอิง เพื่อให้ทำงานถูกแม้มีตัวกรอง/ค้นหาอยู่
+    const pinnedIndex = pinnedList.findIndex((b) => b.id === bannerId);
+    if (pinnedIndex === -1) return;
+
     const target = pinnedIndex + direction;
     if (target < 0 || target >= pinnedList.length) return;
 
@@ -486,6 +515,11 @@ export default function BannerCategoryManager({
 
   return (
     <div className="frost-card rounded-2xl p-3.5 sm:p-4">
+      {panelError && (
+        <p className="mb-3 rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
+          {panelError}
+        </p>
+      )}
       {/* แถบปุ่มเปิด-ปิดกล่องจัดการหมวดหมู่ */}
       <button
         type="button"
@@ -1028,7 +1062,7 @@ export default function BannerCategoryManager({
                                       <button
                                         type="button"
                                         disabled={pIdx === 0}
-                                        onClick={() => handleMovePinned(pIdx, -1)}
+                                        onClick={() => handleMovePinned(b.id, -1)}
                                         className="rounded bg-[#141720] p-1 text-zinc-400 hover:text-white disabled:opacity-30"
                                       >
                                         <ArrowUp className="h-3 w-3" />
@@ -1036,7 +1070,7 @@ export default function BannerCategoryManager({
                                       <button
                                         type="button"
                                         disabled={pIdx === pinnedList.length - 1}
-                                        onClick={() => handleMovePinned(pIdx, 1)}
+                                        onClick={() => handleMovePinned(b.id, 1)}
                                         className="rounded bg-[#141720] p-1 text-zinc-400 hover:text-white disabled:opacity-30"
                                       >
                                         <ArrowDown className="h-3 w-3" />

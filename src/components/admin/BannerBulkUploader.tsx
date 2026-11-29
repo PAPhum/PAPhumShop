@@ -1,7 +1,16 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Upload, Check, Link2, Loader2, Tag } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import {
+  Upload,
+  Check,
+  Link2,
+  Loader2,
+  Tag,
+  X,
+  ImageOff,
+  ShieldCheck,
+} from 'lucide-react';
 import { BannerCategory } from '@/types/database';
 import { processImageToWebP } from '@/lib/image-processor';
 
@@ -15,6 +24,62 @@ interface UploadedResultItem {
   code: string | null;
   deliveryLink: string | null;
   watermarkedUrl: string;
+}
+
+interface StagedFile {
+  id: string;
+  file: File;
+  previewUrl: string;
+  width: number;
+  height: number;
+  problem: string | null;
+  selected: boolean;
+}
+
+const MAX_BYTES = 20 * 1024 * 1024;
+const MIN_WIDTH = 1200;
+
+const EXTENSION_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+const ACCEPT_ATTRIBUTE = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
+
+function getExtension(filename: string): string {
+  const match = /\.([a-zA-Z0-9]+)$/.exec(filename);
+  return match ? match[1].toLowerCase() : '';
+}
+
+async function readImageSize(
+  file: File
+): Promise<{ width: number; height: number }> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const size = { width: bitmap.width, height: bitmap.height };
+      bitmap.close();
+      return size;
+    } catch {
+      // ตกไปใช้ Image ด้านล่าง
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('อ่านขนาดรูปไม่สำเร็จ'));
+    };
+    img.src = url;
+  });
 }
 
 async function uploadBlobToR2(
@@ -66,11 +131,28 @@ export default function BannerBulkUploader({
   const [createDeliveryLink, setCreateDeliveryLink] = useState(true);
   const [watermarkText, setWatermarkText] = useState('PAPhum');
 
+  const [staged, setStaged] = useState<StagedFile[]>([]);
+  const [inspecting, setInspecting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [failures, setFailures] = useState<string[]>([]);
   const [results, setResults] = useState<UploadedResultItem[]>([]);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+
+  const stagedRef = useRef<StagedFile[]>([]);
+
+  useEffect(() => {
+    stagedRef.current = staged;
+  }, [staged]);
+
+  useEffect(() => {
+    return () => {
+      for (const item of stagedRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
 
   const fetchNextBannerCode = async () => {
     try {
@@ -94,28 +176,109 @@ export default function BannerBulkUploader({
     );
   };
 
+  const removeStaged = (id: string) => {
+    setStaged((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  };
+
+  const clearStaged = () => {
+    for (const item of staged) URL.revokeObjectURL(item.previewUrl);
+    setStaged([]);
+  };
+
+  const toggleStaged = (id: string) => {
+    setStaged((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, selected: !item.selected } : item
+      )
+    );
+  };
+
   const handleFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
     if (files.length === 0) return;
+
+    setInspecting(true);
+    setUploadError(null);
+    setFailures([]);
+
+    const inspected: StagedFile[] = [];
+
+    for (const file of files) {
+      const ext = getExtension(file.name);
+      const expectedMime = EXTENSION_MIME[ext];
+      let problem: string | null = null;
+      let width = 0;
+      let height = 0;
+
+      if (!expectedMime) {
+        problem = 'นามสกุลไม่รองรับ (ใช้ jpg, png, webp)';
+      } else if (file.size > MAX_BYTES) {
+        problem = 'ไฟล์ใหญ่เกิน 20 MB';
+      } else {
+        try {
+          const size = await readImageSize(file);
+          width = size.width;
+          height = size.height;
+          if (width < MIN_WIDTH) {
+            problem = `ความกว้างต่ำกว่า ${MIN_WIDTH}px`;
+          }
+        } catch {
+          problem = 'อ่านรูปไม่สำเร็จ';
+        }
+      }
+
+      inspected.push({
+        id: `${file.name}-${file.size}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        width,
+        height,
+        problem,
+        selected: problem === null,
+      });
+    }
+
+    setStaged((prev) => [...prev, ...inspected]);
+    setInspecting(false);
+  };
+
+  const readyItems = staged.filter((item) => item.selected && !item.problem);
+
+  const handleConfirm = async () => {
+    if (readyItems.length === 0 || uploading) return;
+
+    if (selectedCategoryIds.length === 0) {
+      setUploadError('เลือกหมวดหมู่อย่างน้อย 1 หมวดก่อนยืนยัน');
+      return;
+    }
 
     setUploading(true);
     setUploadError(null);
-    const uploadedBatch: UploadedResultItem[] = [];
+    setFailures([]);
 
     const trimmedCode = bannerCode.trim();
     const isNumericCode = /^\d+$/.test(trimmedCode);
     const startingNumber = isNumericCode ? parseInt(trimmedCode, 10) : null;
 
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setProgressText(`กำลังประมวลผลรูปที่ ${i + 1} จาก ${files.length}...`);
+    const uploadedBatch: UploadedResultItem[] = [];
+    const failedItems: string[] = [];
+    const completedIds = new Set<string>();
 
-        const currentCode =
-          startingNumber !== null
-            ? String(startingNumber + i)
-            : trimmedCode || null;
+    for (let i = 0; i < readyItems.length; i++) {
+      const item = readyItems[i];
+      const file = item.file;
+      const contentType = EXTENSION_MIME[getExtension(file.name)] ?? 'image/png';
+      const currentCode =
+        startingNumber !== null ? String(startingNumber + i) : trimmedCode || null;
 
+      setProgressText(`กำลังบันทึกงานที่ ${i + 1} จาก ${readyItems.length}...`);
+
+      try {
         const watermarkedBlob = await processImageToWebP(file, {
           watermarkText: watermarkText.trim() || undefined,
           quality: 0.88,
@@ -135,7 +298,7 @@ export default function BannerBulkUploader({
             file,
             'temp-deliveries',
             file.name,
-            file.type || 'image/png'
+            contentType
           );
           originalR2Key = origUploaded.key || null;
         }
@@ -153,7 +316,7 @@ export default function BannerBulkUploader({
           }),
         });
 
-        const saveData = await saveRes.json();
+        const saveData = await saveRes.json().catch(() => ({}));
         if (!saveRes.ok) {
           throw new Error(saveData.error ?? 'บันทึกข้อมูลผลงานลงฐานข้อมูลไม่สำเร็จ');
         }
@@ -168,27 +331,52 @@ export default function BannerBulkUploader({
             ? `${origin}/deliver/${saveData.deliveryToken}`
             : null,
         });
+        completedIds.add(item.id);
+      } catch (err) {
+        failedItems.push(
+          `${file.name}: ${err instanceof Error ? err.message : 'ไม่สำเร็จ'}`
+        );
       }
+    }
 
+    if (uploadedBatch.length > 0) {
       setResults((prev) => [...uploadedBatch, ...prev]);
       await fetchNextBannerCode();
-    } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : 'เกิดข้อผิดพลาดระหว่างอัปโหลดรูปภาพ'
-      );
-    } finally {
-      setUploading(false);
-      setProgressText('');
-      e.target.value = '';
+    }
+
+    setStaged((prev) => {
+      for (const item of prev) {
+        if (completedIds.has(item.id)) URL.revokeObjectURL(item.previewUrl);
+      }
+      return prev.filter((item) => !completedIds.has(item.id));
+    });
+
+    setFailures(failedItems);
+    setUploading(false);
+    setProgressText('');
+  };
+
+  const copyLink = async (link: string, index: number) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedIndex(index);
+      setTimeout(() => setCopiedIndex(null), 2000);
+    } catch {
+      setUploadError('คัดลอกอัตโนมัติไม่สำเร็จ กรุณากดลิงก์ค้างแล้วคัดลอกเอง');
     }
   };
 
   return (
     <div className="space-y-4">
       <div className="frost-card space-y-5 rounded-2xl p-5">
-        <h2 className="text-sm font-bold text-[#F1F5F9]">
-          อัปโหลดผลงานตัดป้าย / สร้างลิงก์ส่งงาน
-        </h2>
+        <div className="space-y-1">
+          <h2 className="text-sm font-bold text-[#F1F5F9]">
+            อัปโหลดผลงานตัดป้าย / สร้างลิงก์ส่งงาน
+          </h2>
+          <p className="text-xs text-zinc-500">
+            เลือกรูปก่อน ตรวจความชัด แล้วค่อยกดยืนยัน ระบบจะออกเลขงานและลิงก์ส่งงานให้
+          </p>
+        </div>
 
         <div className="space-y-2">
           <div className="flex items-center justify-between">
@@ -277,34 +465,158 @@ export default function BannerBulkUploader({
         )}
 
         <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.16] bg-[#0D0F14] px-4 py-8 text-center transition-colors hover:border-[#93C5FD]/60">
-          {uploading ? (
+          {inspecting ? (
             <>
               <Loader2 className="mb-2 h-6 w-6 animate-spin text-[#93C5FD]" />
               <span className="text-xs font-medium text-[#93C5FD] sm:text-sm">
-                {progressText}
+                กำลังตรวจรูป...
               </span>
             </>
           ) : (
             <>
               <Upload className="mb-2 h-6 w-6 text-[#93C5FD]" />
               <span className="text-xs font-semibold text-[#F1F5F9] sm:text-sm">
-                แตะเพื่อเลือกรูปภาพ (อัปโหลดได้พร้อมกันหลายไฟล์)
+                แตะเพื่อเลือกรูปภาพ (เลือกได้หลายไฟล์)
               </span>
               <span className="mt-1 text-xs text-zinc-500">
-                บีบอัด WebP + ลายน้ำขึ้นพอร์ต และแยกไฟล์ต้นฉบับสร้างลิงก์ส่งงานอัตโนมัติ
+                jpg / png / webp · กว้างอย่างน้อย {MIN_WIDTH}px · ไม่เกิน 20 MB
               </span>
             </>
           )}
           <input
             type="file"
-            accept="image/*"
+            accept={ACCEPT_ATTRIBUTE}
             multiple
-            disabled={uploading}
+            disabled={inspecting || uploading}
             onChange={handleFilesSelected}
             className="hidden"
           />
         </label>
       </div>
+
+      {staged.length > 0 && (
+        <div className="frost-card space-y-4 rounded-2xl p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-zinc-300">
+              ตรวจรูปก่อนยืนยัน ({readyItems.length}/{staged.length} ผ่าน)
+            </h3>
+            <button
+              type="button"
+              onClick={clearStaged}
+              disabled={uploading}
+              className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] px-3 py-1 text-[11px] font-semibold text-zinc-400 hover:text-white disabled:opacity-50"
+            >
+              <X className="h-3 w-3" />
+              <span>ล้างที่เลือก</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+            {staged.map((item) => (
+              <div
+                key={item.id}
+                className={`overflow-hidden rounded-xl border ${
+                  item.problem
+                    ? 'border-red-500/40 bg-red-500/[0.06]'
+                    : item.selected
+                      ? 'border-[#93C5FD]/50 bg-[#0D0F14]'
+                      : 'border-white/[0.08] bg-[#0D0F14] opacity-70'
+                }`}
+              >
+                <div className="relative aspect-[4/5] bg-[#090B10]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={item.previewUrl}
+                    alt={item.file.name}
+                    loading="lazy"
+                    className="h-full w-full object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeStaged(item.id)}
+                    disabled={uploading}
+                    aria-label={`เอา ${item.file.name} ออก`}
+                    className="absolute right-1.5 top-1.5 rounded-full bg-black/70 p-1 text-zinc-200 hover:text-white disabled:opacity-50"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                  {!item.problem && (
+                    <button
+                      type="button"
+                      onClick={() => toggleStaged(item.id)}
+                      disabled={uploading}
+                      aria-pressed={item.selected}
+                      aria-label={`เลือก ${item.file.name}`}
+                      className={`absolute left-1.5 top-1.5 rounded-md p-1 ${
+                        item.selected
+                          ? 'bg-[#93C5FD] text-[#090B10]'
+                          : 'bg-black/70 text-zinc-300'
+                      } disabled:opacity-50`}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1 p-2">
+                  <p className="truncate text-[11px] font-medium text-[#F1F5F9]">
+                    {item.file.name}
+                  </p>
+                  {item.problem ? (
+                    <p className="flex items-center gap-1 text-[11px] text-red-400">
+                      <ImageOff className="h-3 w-3 shrink-0" />
+                      <span>{item.problem}</span>
+                    </p>
+                  ) : (
+                    <p className="text-[11px] tabular-nums text-zinc-500">
+                      {item.width} x {item.height}px ·{' '}
+                      {(item.file.size / 1024 / 1024).toFixed(1)} MB
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-2 border-t border-white/[0.06] pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#93C5FD]" />
+              <span>ยังไม่อัปโหลดและยังไม่สร้างลิงก์จนกว่าจะกดยืนยัน</span>
+            </p>
+            <button
+              type="button"
+              onClick={handleConfirm}
+              disabled={uploading || readyItems.length === 0}
+              className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F1F5F9] px-4 py-2 text-xs font-semibold text-[#090B10] active:scale-95 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {uploading ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>{progressText || 'กำลังบันทึก...'}</span>
+                </>
+              ) : (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>ยืนยันสร้างงาน {readyItems.length} รายการ</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {failures.length > 0 && (
+        <div className="frost-card space-y-1.5 rounded-2xl border border-red-500/25 p-4">
+          <h3 className="text-xs font-semibold text-red-300">
+            บันทึกไม่สำเร็จ {failures.length} รายการ
+          </h3>
+          {failures.map((message, idx) => (
+            <p key={`fail-${idx}`} className="text-[11px] text-red-400">
+              {message}
+            </p>
+          ))}
+        </div>
+      )}
 
       {results.length > 0 && (
         <div className="frost-card rounded-2xl p-4">
@@ -332,11 +644,7 @@ export default function BannerBulkUploader({
                 {item.deliveryLink && (
                   <button
                     type="button"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(item.deliveryLink!);
-                      setCopiedIndex(idx);
-                      setTimeout(() => setCopiedIndex(null), 2000);
-                    }}
+                    onClick={() => copyLink(item.deliveryLink!, idx)}
                     className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#F1F5F9] px-3.5 py-1.5 text-xs font-semibold text-[#090B10] active:scale-95 hover:bg-white"
                   >
                     {copiedIndex === idx ? (

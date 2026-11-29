@@ -57,7 +57,7 @@ export const getCachedStoreAccounts = unstable_cache(
     const { data, error } = await supabase
       .from('accounts_public')
       .select(PUBLIC_ACCOUNT_COLUMNS)
-      .in('status', ['Available', 'Installment', 'SoldOut'])
+      .in('status', ['Available', 'SoldOut'])
       .order('created_at', { ascending: false });
 
     if (error) throw error;

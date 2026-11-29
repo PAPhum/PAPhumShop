@@ -27,7 +27,9 @@ export default function Navbar() {
           className="group flex min-w-0 items-center gap-2.5 rounded-xl py-1 text-[#F1F5F9] transition-opacity active:opacity-80"
         >
           <img
-            src="/me.jpg"
+            src="/me.webp"
+            width={200}
+            height={200}
             alt="PAPhum"
             className="h-9 w-9 shrink-0 rounded-xl border border-[#93C5FD]/40 object-cover object-top shadow-[0_0_20px_rgba(147,197,253,0.22)]"
           />

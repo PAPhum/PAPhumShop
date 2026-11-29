@@ -75,6 +75,7 @@ async function DeliverContentLoader({ params }: DeliverPageProps) {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'Asia/Bangkok',
   });
 
   const bannerInfo = Array.isArray(delivery.banner)
