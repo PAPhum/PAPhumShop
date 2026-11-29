@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# paphumshop
 
-## Getting Started
+เว็บร้านขายไอดีเกม RoV + รับงานออกแบบตัดป้าย (PAPhum Shop & Studio)
 
-First, run the development server:
+- หน้าร้าน: `/store`, `/id/[code]`
+- ผลงาน: `/banners`, `/banners/[slug]`
+- ลิงก์ส่งงานลูกค้า: `/deliver/[token]` (อายุ 7 วัน)
+- หลังบ้าน: `/admin` (owner / staff)
+
+## Stack
+
+Next.js 16.4.6 (App Router, Turbopack, cacheComponents) · React 19.3 · TypeScript strict · Tailwind CSS 4 · Supabase (Postgres + RLS + Auth) · Cloudflare R2 · Vitest 5
+
+## เริ่มใช้งาน
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+npm run dev        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+ต้องมี `.env.local` (ดูรายชื่อ key ใน `docs/00-overview-architecture.md` §6) — ห้าม commit ไฟล์นี้
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## คำสั่งที่ใช้ตรวจงาน
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npx tsc --noEmit   # type gate
+npm run build      # build gate
+npm run lint
+npx vitest run     # tests/lib
+```
 
-## Learn More
+## เอกสาร
 
-To learn more about Next.js, take a look at the following resources:
+| ไฟล์ | เนื้อหา |
+|---|---|
+| `AGENTS.md` | กฎการทำงานสำหรับ agent/คนใหม่ |
+| `supabase/migrations/DB.md` | สถานะจริงของฐานข้อมูล |
+| `docs/00`–`docs/06` | สถาปัตยกรรม, ฟีเจอร์, ความปลอดภัย, ฐานข้อมูล, roadmap |
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## หมายเหตุ
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- สถานะไอดีมี 2 ค่า: `Available` / `SoldOut`
+- PIN, ข้อมูลลับไอดี, ต้นทุน และ Google Sheets sync ถูกยกเลิกแล้ว (migration 007)

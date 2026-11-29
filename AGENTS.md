@@ -1,28 +1,19 @@
-<!-- BEGIN:nextjs-agent-rules -->
-
-## This is NOT the Next.js you know
-
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
-
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
-
-<!-- END:nextjs-agent-rules -->
-
----
-
 # AGENTS.md — paphumshop
 
 คู่มือสำหรับ AI Coding Agent ทุกตัวที่เข้ามาแก้โปรเจกต์นี้ อ่านจบแล้วลงมือได้เลย
+อัปเดตล่าสุด: 30 พ.ย. 2026 (หลัง migration 007–009 และการลดสถานะไอดีเหลือ 2 แบบ)
 
 ---
 
 ## 1. Project Overview & Stack
 
-**paphumshop** คือเว็บร้านขายไอดีเกม + หน้ารับงานออกแบบ (PAPhum Shop & Studio) ประกอบด้วย
+**paphumshop** คือเว็บร้านขายไอดีเกม + หน้ารับงานออกแบบ (PAPhum Shop & Studio)
+ผู้ใช้จริงมี 3 คน: owner 1, admin 1, staff 1 (staff ใช้ส่งงานลูกค้าและลงผลงาน)
 
-- หน้าร้านสาธารณะ: `/` (landing), `/store` (แคตตาล็อกไอดี), `/id/[code]` (รายละเอียด + เครื่องคำนวณผ่อน), `/banners` (ผลงาน), `/banners/[slug]`, `/deliver/[token]` (ลิงก์ส่งงานส่วนตัว)
-- หลังบ้าน: `/admin` (owner/staff) — จัดการไอดี, หมวดผลงาน, แบนเนอร์, PIN
-- Route Handlers: `src/app/api/admin/**` (accounts, banners, banner-categories, pin, upload/presign) และ `src/app/api/deliver/[token]/download`
+- หน้าร้านสาธารณะ: `/store` (แคตตาล็อกไอดี), `/id/[code]` (รายละเอียด + เครื่องคำนวณผ่อน), `/banners` (ผลงาน), `/banners/[slug]`, `/deliver/[token]` (ลิงก์ส่งงานส่วนตัว)
+- `/` เป็น redirect ถาวร (308) ไป `/store` ผ่าน `next.config.ts` — ไม่มี `src/app/page.tsx`
+- หลังบ้าน: `/admin` (owner/staff) — จัดการไอดี (owner), หมวดผลงาน/แบนเนอร์, ตั้งค่าดอกเบี้ย (owner), สถิติผู้เข้าชม (owner)
+- Route Handlers: `src/app/api/admin/**`, `src/app/api/track`, `src/app/api/deliver/[token]/download`
 
 **Stack**
 
@@ -33,126 +24,100 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 | Styling | Tailwind CSS 4.3.3 (`@tailwindcss/turbopack`) |
 | Icons | `lucide-react` เท่านั้น |
 | Database/Auth | Supabase (Postgres + RLS + Auth) ผ่าน `@supabase/ssr` |
+| Session | `src/proxy.ts` ต่ออายุ token และจำ session 30 วัน |
 | Storage | Cloudflare R2 (`@aws-sdk/client-s3` + presigned URL) |
-| Sync | Google Sheets ผ่าน Apps Script webhook (`GOOGLE_SHEETS_WEBHOOK_URL`) |
-| Crypto | AES-256-GCM (`src/lib/crypto.ts`), TOTP (`src/lib/totp.ts`) |
-| Test | Vitest 5 (`tests/lib/*.test.ts`) |
+| Test | Vitest 5 (`tests/lib/*.test.ts`, config ที่ `vitest.config.mts`) |
+
+**ไม่มีในระบบแล้ว — ห้ามเขียนโค้ดอ้างถึง:** PIN 6 หลัก / `admin_security` / `accounts_secret` / `src/lib/crypto.ts` / `src/lib/totp.ts` / Google Sheets sync / `sheets-sync.ts` / ฟิลด์ `cost` และ `*_enc`
+ทั้งหมดถูกลบโดย `supabase/migrations/007_remove_pin_and_secrets.sql`
 
 **โครงสร้างสำคัญ**
 
 ```
 src/app/            # routes + API
 src/components/     # UI (admin/, store/, banners/)
-src/lib/            # crypto, r2, installment, sheets-sync, image-processor, supabase/
-src/types/          # database.ts (AccountStatus = PascalCase)
-supabase/migrations/DB.md               # ⭐ ความจริงของ production (145 บรรทัด)
-supabase/migrations/001_initial_schema.sql  # เอกสารประวัติ — ห้ามใช้สร้าง DB ใหม่
-docs/               # เอกสาร 00–06 (ต้องอ่านก่อนแก้โค้ด)
+src/lib/            # r2, installment, public-data, image-processor, auth/guard, supabase/
+src/types/          # database.ts (AccountStatus = 'Available' | 'SoldOut')
+src/proxy.ts        # ต่ออายุ session Supabase (matcher: /admin, /api/admin)
+supabase/migrations/DB.md              # สถานะจริงของ production (อัปเดต 30 พ.ย. 2026)
+supabase/migrations/001..009_*.sql     # ประวัติ schema — 001 เป็นเอกสารเก่า ห้ามรันซ้ำ
+docs/               # เอกสาร 00–06
 ```
 
 ---
 
 ## 2. Database Reality Check
 
-> **สรุปสั้น: ตาราง View และ RLS ถูกสร้างและใช้งานจริงบน production แล้ว ห้ามสร้างซ้ำ ห้าม drop และห้ามรัน `001_initial_schema.sql`**
+> **สรุป: production มี 7 ตาราง + 1 view สถานะไอดีเหลือ 2 ค่า และ PIN/ตารางข้อมูลลับถูกลบแล้ว**
 
-**แหล่งความจริง:** `supabase/migrations/DB.md` (ผล dump `information_schema.columns` + `information_schema.views` + `pg_policies` จาก production วันที่ 18 พ.ย. 2026)
+**แหล่งความจริง:** `supabase/migrations/DB.md`
 
-**ของจริงบน production = 8 ตาราง + 1 view**
-
-| วัตถุ | ชนิด | หลักฐาน |
-|---|---|---|
-| `accounts` | TABLE (เก็บทั้งข้อมูลสาธารณะ + `*_enc` + `security_status`) | `DB.md:16-41` |
-| `accounts_public` | **VIEW** — `select ... from accounts where status in ('Available','Installment','SoldOut')` | `DB.md:114-116` |
-| `accounts_secret` | TABLE (มีอยู่ แต่ **ไม่มีโค้ดเรียก** — grep = 0) | `DB.md:56-67` |
-| `admin_roles` | TABLE (`user_id, username, role, created_at`) | `DB.md:68-71` |
-| `admin_security` | TABLE | `DB.md:72-75` |
-| `banner_categories` | TABLE (มี `description`, `logo_url`, `icon_url`, `hide_preview`) | `DB.md:76-84` |
-| `banners` | TABLE (มี `is_pinned`, `pin_order`, `category_ids uuid[]`) | `DB.md:85-93` |
-| `deliveries` | TABLE | `DB.md:94-100` |
-| `installment_settings` | TABLE | `DB.md:101-106` |
-
-**RLS ที่มีจริง**
-
-| ตาราง | สถานะ |
+| วัตถุ | ชนิด |
 |---|---|
-| `accounts` | owner-only ผ่าน `admin_roles` (`DB.md:129`) — **ห้ามแก้ให้หลวมลง** |
-| `accounts_secret` | `true` สำหรับ authenticated (`DB.md:125`) |
-| `admin_roles` | อ่าน role ของตัวเอง (`DB.md:126`) |
-| `admin_security` | 2 policy ซ้ำ (`DB.md:127-128`) |
-| `deliveries` | 4 policy รวม anon อ่าน `expires_at > now()` (`DB.md:131,133`) |
-| `installment_settings` | มี owner policy (`DB.md:134`) แต่ถูกทำให้ไร้ผลด้วย policy `true` (`DB.md:136,137`) |
-| `banners` / `banner_categories` | `true` สำหรับ authenticated (`DB.md:138-144`) |
+| `accounts` | TABLE (ข้อมูลสาธารณะเท่านั้น ไม่มีข้อมูลลับ) |
+| `accounts_public` | **VIEW** — `where status in ('Available','SoldOut')` |
+| `banners` | TABLE (+ `category_ids`, `pinned_category_ids`, `pin_orders` จาก 005) |
+| `banner_categories` | TABLE |
+| `deliveries` | TABLE (token 128 บิต, key ต้องอยู่ใต้ `temp-deliveries/`) |
+| `installment_settings` | TABLE (แถวเดียว id=1) |
+| `admin_roles` | TABLE (`owner` / `staff`) |
+| `visitor_logs` | TABLE (migration 009, RLS owner-only) |
 
 **กฎเหล็กของงานฐานข้อมูล**
 
-1. **ห้ามสร้าง migration ที่ `drop` หรือ `create` ตาราง/วิวที่มีอยู่แล้ว** — ใช้ `create table if not exists` / `add column if not exists` เท่านั้น
-   โดยเฉพาะ **ห้ามสร้างตาราง `accounts` และ `admin_roles` ใหม่** เพราะมีอยู่จริงใน production (`DB.md:16-41`, `:68-71`)
-2. **ห้าม drop view `accounts_public`** — หน้า `/store` และ `GET /api/admin/accounts` ใช้ view นี้
-3. **ห้ามสร้าง policy บน `accounts_public`** — มันเป็น view ไม่ใช่ตาราง ให้บังคับสิทธิ์ที่ตารางฐาน `accounts`
-4. **ห้ามใส่ `with (security_invoker = true)`** ใน view — จะทำให้ anon อ่านไม่ได้และหน้า `/store` ว่างทันที
-5. **ห้ามเพิ่ม policy ให้ `anon` อ่าน `accounts`** — จะเปิดเผยคอลัมน์ `*_enc`
-6. **ห้ามให้ `staff` อ่านตาราง `accounts`** — ให้อ่านผ่าน view เท่านั้น
-7. **ค่า `status` เป็น PascalCase เท่านั้น**: `'Unavailable' | 'Available' | 'Installment' | 'SoldOut'` (`DB.md:18`, `src/types/database.ts:1`, `src/app/api/admin/accounts/route.ts:12-17`) — ห้ามแปลงเป็นตัวพิมพ์เล็ก
-8. **ก่อนวาง policy ใหม่ ต้อง `drop policy` ให้ครบทุกชื่อเดิม** (production มีชื่อซ้ำจากการรัน SQL ทับ) — รายการครบอยู่ใน `docs/05-database-normalize-and-optimize.md` §5.7
-9. **งาน schema ใหม่ใช้ไฟล์ `003_*.sql` ขึ้นไป** และต้องรันบน staging/local ก่อน — ห้ามรันกับ production ตรง ๆ
-10. `DB.md` เป็น **ไฟล์ dump ผลลัพธ์** ไม่ใช่ migration ที่รันได้ — ห้ามเอาไป execute
+1. **ห้าม `drop`/`create` ตารางหรือ view ที่มีอยู่แล้ว** — ใช้ `if not exists` / `create or replace`
+2. **ห้าม drop view `accounts_public`** — `/store` และหน้า `/id/[code]` ใช้ view นี้
+3. **ห้ามใส่ `with (security_invoker = true)`** ใน view — anon จะอ่านไม่ได้และหน้า `/store` ว่างทันที
+4. **ห้ามสร้าง policy บน `accounts_public`** — บังคับสิทธิ์ที่ตารางฐาน `accounts`
+5. **ห้ามให้ `anon` อ่านตาราง `accounts`** — ให้อ่านผ่าน view เท่านั้น (policy ถูกถอดใน 008)
+6. **ห้ามให้ `staff` เขียนข้อมูลไอดีหรือตั้งค่าดอกเบี้ย** — เฉพาะ `owner` (`requireAdmin({ ownerOnly: true })`)
+7. **`status` เป็น PascalCase และมี 2 ค่าเท่านั้น**: `'Available' | 'SoldOut'` (`DB.md`, `src/types/database.ts`)
+8. ก่อนวาง policy ใหม่ ต้อง `drop policy if exists` ให้ครบทุกชื่อเดิม
+9. งาน schema ใหม่ใช้เลข `010_*.sql` ขึ้นไป และต้องรันบน staging/local ก่อน — ห้ามรันกับ production ตรง ๆ
+10. `DB.md` เป็น **ไฟล์บันทึกผลลัพธ์** ไม่ใช่ migration — ห้ามเอาไป execute
 
 ---
 
 ## 3. Mandatory Reading Before Coding
 
-**ต้องอ่านก่อนแก้โค้ดทุกครั้ง (ไม่ใช่แค่เปิดผ่าน)**
-
-1. `docs/00-overview-architecture.md` — สถาปัตยกรรม, routing, auth flow, สถานะปัจจุบัน
+1. `docs/00-overview-architecture.md` — สถาปัตยกรรม, routing, auth flow
 2. เอกสารฟีเจอร์ที่เกี่ยวข้อง:
 
 | จะแก้อะไร | ต้องอ่าน |
 |---|---|
 | `/store`, `/id/[code]`, เครื่องคำนวณผ่อน, `accounts` | `docs/01-feature-store-and-installment.md` |
 | `/banners`, banner categories, `/deliver`, R2 upload/download | `docs/02-feature-banners-and-delivery.md` |
-| `/admin`, PIN, role, Google Sheets sync | `docs/03-feature-admin-and-sync.md` |
-| Auth guard, RLS, secret, อัปโหลด | `docs/04-security-audit.md` |
-| SQL, migration, RLS, index, schema | `docs/05-database-normalize-and-optimize.md` |
-| ฟีเจอร์ใหม่, แผนงาน, ลำดับความสำคัญ | `docs/06-roadmap-and-new-features.md` |
+| `/admin`, role, สถิติผู้เข้าชม | `docs/03-feature-admin.md` |
+| Auth guard, RLS, อัปโหลด, ความปลอดภัย | `docs/04-security-audit.md` |
+| SQL, migration, RLS, index | `docs/05-database-normalize-and-optimize.md` |
+| ฟีเจอร์ใหม่, backlog | `docs/06-roadmap-and-new-features.md` |
 
-3. ก่อนใช้ API ของ Next.js 16 ให้เปิด `node_modules/next/dist/docs/` ในหัวข้อที่เกี่ยวข้อง — API เปลี่ยนจากเวอร์ชันรุ่นก่อน
+3. ก่อนใช้ API ของ Next.js 16 ให้เปิด `node_modules/next/dist/docs/` (เช่น `proxy.ts` แทน `middleware.ts`, `params` เป็น Promise)
 4. ถ้าเอกสารขัดกับโค้ด ให้ยึด **production + `DB.md` + โค้ดที่รันอยู่** และแก้เอกสารให้ตรงในงานเดียวกัน
 
 ---
 
 ## 4. UI & Design System Rules
 
-**Dark theme เท่านั้น** — โทนหลักที่ต้องใช้คือ `#0A0A0D` (พื้นหลัง), `#111216` (การ์ด/surface), `#93C5FD` (สีเน้น) และใช้ hex ชุดนี้เท่านั้น (มีอยู่จริงในโค้ด)
-
-| บทบาท | สี |
-|---|---|
-| พื้นหลังหลัก | `#090B10` |
-| พื้นหลังเข้มสุด / hero | `#0A0A0D` |
-| การ์ด / surface | `#111216` |
-| surface ยกขึ้น / modal | `#12141C` |
-| สีเน้น (accent, CTA, active, focus ring) | `#93C5FD` |
-| ตัวอักษรหลัก | `#F1F5F9` (ใช้ opacity ลดหลั่นแทนสีเทาใหม่) |
+**Dark theme เท่านั้น** — พื้นหลัง `#08090D` / `#0A0A0D`, การ์ด `#111216` / `#12141C`, สีเน้น `#93C5FD`, ตัวอักษร `#F1F5F9` (ลดความเข้มด้วย opacity ไม่ใช่สีเทาใหม่)
 
 **ไอคอน**
 
 - ใช้ `lucide-react` เท่านั้น — ห้าม import ชุดอื่น, ห้าม inline SVG ที่ไม่จำเป็น
-- **ห้ามใส่ Emoji ในโค้ดหรือข้อความ UI เด็ดขาด** — รวมถึงเครื่องหมายถูก ดาวเตือน ไฟ หรือไอคอนที่พิมพ์เป็นตัวอักษร ใน label, ปุ่ม, toast, empty state
+- **ห้ามใส่ Emoji ในโค้ดหรือข้อความ UI เด็ดขาด** (รวมเครื่องหมายถูก ดาวเตือน ไฟ)
 - ไอคอนที่ใช้กับข้อความให้มี `aria-hidden` และขนาดสม่ำเสมอ (14/16/18/20px)
 
 **ข้อความบนหน้าเว็บ**
 
-- สั้น กระชับ เป็นธรรมชาติแบบร้านขายไอดีเกมจริง เช่น "พร้อมขาย", "ติดผ่อน", "ขายแล้ว", "ดาวน์เริ่ม 1,000"
-- ห้ามคำบรรยายยืดยาว ห้ามประโยคการตลาดเกินจำเป็น ห้าม paraphrase ข้อมูลซ้ำในหน้าเดียว
+- สั้น กระชับ เป็นธรรมชาติแบบร้านขายไอดีเกมจริง เช่น "พร้อมขาย", "ขายแล้ว", "ดาวน์เริ่ม 1,000"
 - ศัพท์คงที่: `ไอดี`, `ราคา`, `ดาวน์`, `ผ่อนรายสัปดาห์`, `ผ่อนรายเดือน`, `รับประกัน`, `ส่งงาน`
-- ภาษาไทยเป็นหลัก ไม่ผสมอังกฤษโดยไม่จำเป็น (ศัพท์เทคนิค เช่น PIN, WebP ใช้ได้)
+- ภาษาไทยเป็นหลัก ไม่ผสมอังกฤษโดยไม่จำเป็น (ศัพท์เทคนิค เช่น WebP ใช้ได้)
 
 **รูปแบบ**
 
-- มุมโค้งและระยะห่างใช้ค่าที่มีใน component เดิม (ไม่สร้าง design token ใหม่)
-- Mobile-first — หน้า `/store` และ `/id/[code]` ต้องใช้งานได้ที่ 375px
+- Mobile-first — `/store`, `/id/[code]`, `/admin` ต้องใช้งานได้ที่ 375px
 - ปุ่มที่กำลังทำงานต้อง disabled + สื่อสถานะด้วยข้อความ ไม่ใช่แค่สี
-- รูปสินค้าใช้ `next/image` หรือ `<img>` ที่มี `loading="lazy"` + `alt` ที่อธิบายจริง
+- รูปที่เรนเดอร์ใช้ `next/image` หรือ `<img loading="lazy">` + `alt` ที่อธิบายจริง
 
 ---
 
@@ -160,46 +125,39 @@ docs/               # เอกสาร 00–06 (ต้องอ่านก่
 
 **ข้อมูลลับ — อยู่ฝั่ง server เท่านั้น**
 
-- `ENCRYPTION_SECRET_KEY` ใช้ได้เฉพาะ `src/lib/crypto.ts` และโค้ดที่รันบน server — **ห้าม import `crypto.ts` เข้า Client Component**
-- **ห้ามใช้ `SUPABASE_SERVICE_ROLE_KEY` ฝั่ง Client โดยเด็ดขาด** และห้ามให้ `R2_SECRET_ACCESS_KEY`, `R2_ACCESS_KEY_ID`, `GOOGLE_SHEETS_WEBHOOK_SECRET` ปรากฏใน client bundle, response, log หรือ error message
+- ห้ามให้ `SUPABASE_SERVICE_ROLE_KEY`, `R2_SECRET_ACCESS_KEY`, `R2_ACCESS_KEY_ID` ปรากฏใน client bundle, response, log หรือ error message
 - env ที่ขึ้นต้น `NEXT_PUBLIC_` เท่านั้นที่ส่งไป client ได้ (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_R2_PUBLIC_URL`)
-- ห้าม `console.log` ค่า secret, plaintext password, ciphertext หรือ token — โปรเจกต์นี้ตั้งใจไม่มี `console.*` ใน `src/`
+- ห้าม `console.log` ค่า secret หรือ token — โปรเจกต์นี้มี logger กลางที่ `src/lib/logger.ts` (redact key ที่มีคำว่า password/secret/token/key)
 
-**API หลังบ้าน `src/app/api/admin/**` ต้องตรวจ 3 ชั้นตามสิทธิ์**
+**API หลังบ้าน `src/app/api/admin/**` ต้องตรวจ 2 ชั้น**
 
-1. **Session** — `supabase.auth.getUser()` ต้องได้ user (401 ถ้าไม่มี)
-2. **Role** — query `admin_roles` ตาม `user_id`; ต้องมีแถวจึงเป็นแอดมิน; งานที่แตะ secret/ต้นทุน/ลบข้อมูลต้องเป็น `role = 'owner'` (403)
-3. **PIN** — route ที่อ่าน/เขียนข้อมูลลับต้องเช็ก cookie `paphum_admin_pin_ok` ว่ามีค่าเท่ากับ `user.id`
+1. **Session** — `supabase.auth.getUser()` (401)
+2. **Role** — query `admin_roles` ตาม `user_id`; งานที่แตะต้นทุน/ลบข้อมูล/ตั้งค่าดอกเบี้ย/อ่านสถิติ ต้องเป็น `role = 'owner'` (403)
 
 ```ts
 // ลำดับที่ถูกต้อง — ห้ามสลับ ห้ามข้าม
-const { data: { user } } = await supabase.auth.getUser();
-if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-const { data: role } = await supabase.from('admin_roles').select('role').eq('user_id', user.id).maybeSingle();
-if (!role) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-if (ownerOnly && role.role !== 'owner') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-if (needsPin && (await cookies()).get('paphum_admin_pin_ok')?.value !== user.id)
-  return NextResponse.json({ error: 'ต้องปลดล็อก PIN' }, { status: 403 });
+const auth = await requireAdmin({ ownerOnly: true }); // ใช้ helper กลางเท่านั้น
+if (!auth.ok) return auth.response;
 ```
 
-- **ห้ามลอก pattern ที่ยังไม่มีการตรวจ role/PIN** — ปัจจุบัน `api/admin/banners`, `banner-categories`, `upload/presign` ตรวจแค่ session (ช่องโหว่ H-5 ใน `docs/04`) ถ้าแก้ route เหล่านี้ **ต้องเพิ่ม role + PIN** ไม่ใช่ทำตามของเดิม
-- `requireOwner` / `isPinUnlocked` มีอยู่แล้วใน `src/app/api/admin/accounts/route.ts` — ควรย้ายเป็น helper กลาง `src/lib/auth/guard.ts` แล้วใช้ร่วมกัน (ห้าม copy ซ้ำหลายไฟล์)
-- response ที่มีข้อมูลลับหรือข้อมูลหลังบ้าน (เช่น `GET /api/admin/accounts/[id]`) **ต้องมี `Cache-Control: no-store`** ทุกครั้ง
-- ห้ามคืน `cost`, `*_enc`, `private_notes` หรือ ciphertext ให้ client ที่ไม่ผ่าน owner + PIN
-- PIN เก็บเป็น hash + salt (scrypt) — ห้ามเก็บ plaintext และห้ามเทียบด้วย `===` (ใช้ `timingSafeEqual`)
+- ห้ามเขียน role/PIN check ซ้ำใน route — ใช้ `requireAdmin()` จาก `src/lib/auth/guard.ts`
+- response ของ admin ทุกตัวต้องมี `Cache-Control: no-store` (ใช้ `jsonNoStore()`)
+- ห้ามคืนข้อมูลภายใน (ต้นทุน, หมายเหตุส่วนตัว) ให้ client — ปัจจุบันไม่มีคอลัมน์เหล่านี้แล้ว
 
 **รูปภาพ**
 
-- แปลงเป็น **WebP ฝั่ง client** ด้วย `processImageToWebP` (`src/lib/image-processor.ts`) ก่อนอัปโหลดเสมอ — quality 0.88, maxWidth 1600
+- แปลงเป็น **WebP ฝั่ง client** ด้วย `processImageToWebP` (`src/lib/image-processor.ts`) quality 0.88, maxWidth 1600
 - อัปโหลดผ่าน **Presigned URL ของ R2** (`src/app/api/admin/upload/presign/route.ts` → PUT ตรงไป R2) — ห้ามส่งไฟล์ binary ผ่าน Next route handler
-- ฝั่ง presign ต้องตรวจ: session + role + PIN, `contentType` ต้องเป็น `image/webp` (หรือ image ที่อนุญาต), จำกัดขนาด, และ sanitize `folder`/extension
-- URL รูปที่บันทึกลง DB ต้องเป็น host ของ `R2_PUBLIC_URL` และเป็น `https:` เท่านั้น
+- presign ตรวจ: session + role, `contentType` ∈ `image/webp|png|jpeg`, นามสกุลตรงกับชนิดไฟล์, ขนาด ≤ 10 MB (temp-deliveries ≤ 20 MB)
+- ไฟล์ต้นฉบับที่ส่งงานต้องเป็น `temp-deliveries/` เท่านั้น — API ปฏิเสธ key อื่น (กัน staff อ้างไฟล์โฟลเดอร์ `accounts/`)
+- URL รูปที่บันทึกลง DB ต้องผ่าน `isR2PublicUrl()` (https + host ของ `R2_PUBLIC_URL`)
+- `deleteR2Object` รับ key จาก `r2KeyFromPublicUrl()` เท่านั้น — ห้าม derive key จาก URL ภายนอก
 
-**ข้อมูลลับของไอดี**
+**ลิงก์ส่งงาน**
 
-- เก็บด้วย `encryptSecret()` (AES-256-GCM, IV 12 bytes สุ่มใหม่ทุกครั้ง) — ห้ามเขียน plaintext ลง DB, Sheets, log หรือ URL
-- Google Sheets sync ต้องไม่ส่งรหัสผ่าน/seed และต้องแนบ `GOOGLE_SHEETS_WEBHOOK_SECRET`
-- `deliveries.token` ต้องสุ่มด้วย `crypto.randomBytes` (128 บิตขึ้นไป) — ห้ามใช้ `Math.random()` หรือ code ที่เดาได้
+- `deliveries.token` สุ่มด้วย `crypto.randomBytes(16)` (128 บิต) — ห้ามใช้ `Math.random()`
+- `/deliver/[token]` ต้องไม่ถูกบันทึกลง `visitor_logs` (path มี token) — `SKIPPED_PREFIXES` ใน `api/track` ดูแลอยู่
+- ลิงก์หมดอายุ 7 วัน และ route ตอบ `Cache-Control: no-store`
 
 ---
 
@@ -208,20 +166,18 @@ if (needsPin && (await cookies()).get('paphum_admin_pin_ok')?.value !== user.id)
 รันตามลำดับนี้หลังแก้โค้ด **ทุกครั้ง** ก่อนรายงานว่างานเสร็จ
 
 ```bash
-npx tsc --noEmit      # gate — ต้องไม่มี error (โปรเจกต์ใช้ strict)
-npm run build         # gate — ต้อง build ผ่าน ไม่มี error
-npm run lint          # ต้องไม่เพิ่ม error ใหม่ (มี error เดิมอยู่ — ดูหมายเหตุ)
-npx vitest run        # ถ้าแก้ src/lib/crypto|r2|installment หรือ tests/
+npx tsc --noEmit      # gate — ต้องไม่มี error (strict)
+npm run build         # gate — ต้อง build ผ่าน
+npm run lint          # ต้องไม่เพิ่ม error ใหม่
+npx vitest run        # ถ้าแก้ src/lib/installment|r2 หรือ tests/
 ```
 
 **หมายเหตุ**
 
-- `package.json` **ไม่มี** script `test` / `typecheck` — ห้าม invent คำสั่งใหม่ ใช้สี่คำสั่งข้างบน
-- `npm run lint` **ยังไม่ผ่าน 100%** ณ วันที่เขียนไฟล์นี้: มี error เดิมจาก `react-hooks/set-state-in-effect`, `react-hooks/purity` และไฟล์ tooling ใต้ `.opencode/skills/**` → ห้ามถือว่าเป็นความผิดของงานที่ทำ และ **ห้ามแก้ไฟล์ใน `.opencode/`** เพื่อให้ lint ผ่าน
-- เกณฑ์ที่ใช้ตัดสินคือ `npx tsc --noEmit` + `npm run build` ผ่าน และจำนวน lint error ในไฟล์ที่แก้ต้องไม่เพิ่ม
-- `npx vitest run` ใช้ได้โดยไม่ต้องมี config เพราะ test import ด้วย relative path
-- ถ้า `npm run build` ล้มเหลวจาก env ที่ขาด ให้ระบุชื่อ key ที่ขาดในรายงาน ห้ามใส่ค่าจริงลงไฟล์หรือ commit
-- งานที่แตะ DB ต้องรายงานด้วยว่าได้ตรวจ `supabase/migrations/DB.md` แล้ว และ migration ใหม่ไม่ทับของเดิม
+- `package.json` มี script แค่ `dev` / `build` / `start` / `lint` — ห้าม invent คำสั่งใหม่
+- `npm run lint` ยังมี error เดิมจาก `react-hooks/set-state-in-effect` และ `react-hooks/purity` ในบาง component — เกณฑ์คือจำนวน error ในไฟล์ที่แก้ต้องไม่เพิ่ม
+- `.opencode/**` และ `.superpowers/**` ถูก ignore ใน `eslint.config.mjs` แล้ว — ห้ามแก้ไฟล์ในนั้น
+- ถ้า `npm run build` ล้มเหลวจาก env ที่ขาด ให้ระบุชื่อ key ที่ขาดในรายงาน ห้ามใส่ค่าจริงลงไฟล์
 
 **Definition of Done**
 
@@ -229,9 +185,7 @@ npx vitest run        # ถ้าแก้ src/lib/crypto|r2|installment หร�
 - [ ] `npm run build` ผ่าน
 - [ ] ไม่มี lint error ใหม่ในไฟล์ที่แก้
 - [ ] ไม่มี secret หลุดไป client / log / response
-- [ ] admin route ที่แก้มีการตรวจ session + role + PIN ครบ
+- [ ] admin route ที่แก้ใช้ `requireAdmin()` และมี `ownerOnly` เมื่อแตะข้อมูลสำคัญ
 - [ ] ไม่มี Emoji ในโค้ดหรือข้อความ UI, ไอคอนมาจาก `lucide-react`
-- [ ] สถานะไอดีเป็น PascalCase และไม่แตะ/สร้างตารางหรือ view ซ้ำ
+- [ ] สถานะไอดีเป็น `'Available' | 'SoldOut'` และไม่แตะ/สร้างตารางหรือ view ซ้ำ
 - [ ] เอกสารใน `docs/` ที่เกี่ยวข้องถูกอัปเดตให้ตรงกับสิ่งที่แก้
-
-3. **PIN** — route ที่อ่าน/เขียนข้อมูลลับต้องส่ง `{ pin: true }` ให้ `requireAdmin({ ownerOnly: true, pin: true })` ซึ่งตรวจคุกกี้ `paphum_admin_pin_ok` ด้วย HMAC-SHA256 (`verifyPinToken`) ร่วมกับ `pinVersionFromSalt(pin_salt)` (ห้ามเทียบ cookie กับ `user.id` ตรง ๆ)
