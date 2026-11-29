@@ -8,14 +8,14 @@
 
 | วัตถุ | ชนิด | จำนวนแถว ณ 30 พ.ย. 2026 |
 |---|---|---|
-| `accounts` | TABLE | 26 |
+| `accounts` | TABLE | 26 (Available 18 / SoldOut 8) |
 | `accounts_public` | **VIEW** (อ่านจาก `accounts`) | 26 |
 | `admin_roles` | TABLE | 1 |
 | `banner_categories` | TABLE | 10 |
 | `banners` | TABLE | 1,243 |
 | `deliveries` | TABLE | 8 |
 | `installment_settings` | TABLE | 1 |
-| `visitor_logs` | TABLE | 90 |
+| `visitor_logs` | TABLE | 82 (ล้างแถวที่มี token แล้ว) |
 
 **ตารางที่ถูกลบไปแล้ว (migration 007) — ห้ามสร้างซ้ำ:** `admin_security`, `accounts_secret`, `pin_attempts`
 **คอลัมน์ที่ถูกลบไปแล้ว:** `cost`, `game_uid_enc`, `login_provider_enc`, `username_enc`, `password_enc`, `authenticator_enc`, `gmail_enc`, `gmail_password_enc`, `gmail_authenticator_enc`, `gmail_recovery_enc`, `private_notes_enc`, `security_status`

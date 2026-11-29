@@ -17,12 +17,10 @@
 | ลบ dead code | `DeliveryDownloadClient`, `InstallmentCalculator`, SVG ของ create-next-app, `dotenv`, `tsx`, `GET /api/admin/accounts` |
 | เอกสาร | เขียน `AGENTS.md`, `docs/00–06`, `DB.md` ให้ตรงกับโค้ดจริง |
 
-## 2. งานที่ต้องรัน SQL (ค้างอยู่ในมือ owner)
+## 2. งานที่ต้องรัน SQL
 
-- [ ] `supabase/migrations/008_accounts_status_and_rls.sql`
-- [ ] `supabase/migrations/009_visitor_logs.sql`
-
-หลังรันแล้วตรวจ: `select status, count(*) from accounts group by status;` ต้องเหลือ `Available` / `SoldOut`
+- [x] `supabase/migrations/008_accounts_status_and_rls.sql` — รันแล้ว 30 พ.ย. 2026 (ผล: Available 18 / SoldOut 8, default `Available`, anon อ่าน `accounts` ไม่ได้แล้ว)
+- [x] `supabase/migrations/009_visitor_logs.sql` — รันแล้ว 30 พ.ย. 2026 (ผล: ลบ 9 แถวที่มี `/deliver/*`, anon อ่านไม่ได้, insert ด้วย service role ยังทำงาน)
 
 ## 3. Backlog — ควรทำต่อ (เรียงตามความคุ้มค่า)
 

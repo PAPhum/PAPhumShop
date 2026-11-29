@@ -21,8 +21,8 @@
 | `005_per_category_pins.sql` | `pinned_category_ids`, `pin_orders` | ใช้แล้ว |
 | `006_fix_rls_and_staff_permissions.sql` | `is_admin()`, แยกสิทธิ์ owner/staff | ใช้แล้ว |
 | `007_remove_pin_and_secrets.sql` | ลบ PIN/ข้อมูลลับ/ต้นทุน, สร้าง view ใหม่ | ใช้แล้ว |
-| `008_accounts_status_and_rls.sql` | สถานะ 2 ค่า + ถอด anon อ่าน `accounts` | ต้องรัน (ถ้ายังไม่รัน) |
-| `009_visitor_logs.sql` | ตาราง `visitor_logs` + RLS + ล้าง path ที่มี token | ต้องรัน (ถ้ายังไม่รัน) |
+| `008_accounts_status_and_rls.sql` | สถานะ 2 ค่า + ถอด anon อ่าน `accounts` | รันแล้ว 30 พ.ย. 2026 |
+| `009_visitor_logs.sql` | ตาราง `visitor_logs` + RLS + ล้าง path ที่มี token | รันแล้ว 30 พ.ย. 2026 |
 
 > เลข `002` ไม่มี และ `003` มีสองไฟล์ — อย่าแก้ไฟล์เก่า ให้เริ่มที่ `010_` เป็นต้นไป
 
