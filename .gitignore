@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local reference dumps (not source of truth)
+/project-code.md
+/req-code.md
