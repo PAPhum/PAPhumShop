@@ -1,19 +1,25 @@
+import { isIP } from 'node:net';
 import { NextRequest, NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { parseUserAgent } from '@/lib/user-agent';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 const SESSION_COOKIE_NAME = 'paphum_vsid';
 const SESSION_TTL_SECONDS = 30 * 60; // 30 นาทีต่อ 1 Session
 
+const TRACK_LIMIT = 60;
+const TRACK_WINDOW_MS = 60 * 1000;
+
+/** หน้าที่ห้ามบันทึก: หลังบ้าน, API และหน้าลิงก์ส่งงาน (มี token ใน URL) */
+const SKIPPED_PREFIXES = ['/admin', '/api', '/deliver'];
+
 function extractClientIp(req: NextRequest): string {
   const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp;
-  return 'unknown';
+  const candidate =
+    forwarded?.split(',')[0]?.trim() ?? req.headers.get('x-real-ip')?.trim() ?? '';
+
+  if (!candidate || candidate.length > 45) return 'unknown';
+  return isIP(candidate) ? candidate : 'unknown';
 }
 
 function extractGeoLocation(req: NextRequest): string | null {
@@ -69,12 +75,22 @@ export async function POST(req: NextRequest) {
     const rawPath = typeof body?.path === 'string' ? body.path.trim() : '/';
     const path = rawPath.startsWith('/') ? rawPath.slice(0, 120) : '/';
 
-    // ไม่บันทึกหน้าหลังบ้านหรือ API
-    if (path.startsWith('/admin') || path.startsWith('/api')) {
+    // ไม่บันทึกหน้าหลังบ้าน, API และลิงก์ส่งงาน (path มี token ของลูกค้า)
+    if (SKIPPED_PREFIXES.some((prefix) => path.startsWith(prefix))) {
       return NextResponse.json({ ok: true, skipped: true });
     }
 
     const ipAddress = extractClientIp(req);
+
+    const limit = checkRateLimit(
+      `track:ip:${ipAddress}`,
+      TRACK_LIMIT,
+      TRACK_WINDOW_MS
+    );
+    if (!limit.ok) {
+      return NextResponse.json({ ok: true, skipped: true });
+    }
+
     const location = extractGeoLocation(req);
     const referrer = normalizeReferrer(body?.referrer);
 

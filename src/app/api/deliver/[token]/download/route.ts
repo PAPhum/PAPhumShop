@@ -1,6 +1,9 @@
 import { NextRequest } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/admin';
-import { createPresignedAttachmentDownloadUrl } from '@/lib/r2';
+import {
+  DELIVERY_KEY_PREFIX,
+  createPresignedAttachmentDownloadUrl,
+} from '@/lib/r2';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
@@ -65,10 +68,22 @@ export async function GET(
     );
   }
 
+  // ออกลิงก์ได้เฉพาะไฟล์ในโฟลเดอร์ส่งงานเท่านั้น
+  const r2Key = String(delivery.original_r2_key);
+  if (!r2Key.startsWith(DELIVERY_KEY_PREFIX)) {
+    return new Response(
+      JSON.stringify({ error: 'ไม่พบไฟล์งาน หรือลิงก์ดาวน์โหลดหมดอายุแล้ว (เกิน 7 วัน)' }),
+      {
+        status: 404,
+        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      }
+    );
+  }
+
   let downloadUrl: string;
   try {
     downloadUrl = await createPresignedAttachmentDownloadUrl({
-      key: String(delivery.original_r2_key),
+      key: r2Key,
       downloadFilename: String(delivery.original_filename ?? 'file'),
     });
   } catch {

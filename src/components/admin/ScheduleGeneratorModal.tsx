@@ -39,7 +39,13 @@ export default function ScheduleGeneratorModal({
   weeklyRate = WEEKLY_INTEREST_RATE,
   monthlyRate = MONTHLY_INTEREST_RATE,
 }: ScheduleGeneratorModalProps) {
-  const todayISO = new Date().toISOString().slice(0, 10);
+  // วันที่เริ่มสัญญาตามเวลาไทย (ไม่ใช้ toISOString เพราะเป็น UTC จะถอยไป 1 วันช่วงเที่ยงคืน–7 โมง)
+  const todayISO = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 
   const resolvedInitialMode: InstallmentMode =
     initialMode ?? getDefaultInstallmentMode(initialPrice);
@@ -68,7 +74,7 @@ export default function ScheduleGeneratorModal({
     );
   };
 
-  const previewText = useMemo(() => {
+  const preview = useMemo(() => {
     try {
       const schedule = generatePaymentSchedule({
         code,
@@ -82,9 +88,12 @@ export default function ScheduleGeneratorModal({
         monthlyRate,
         startDateISO,
       });
-      return formatAdminScheduleText(schedule);
+      return { text: formatAdminScheduleText(schedule), error: null as string | null };
     } catch (err) {
-      return err instanceof Error ? err.message : 'ข้อมูลไม่ถูกต้อง';
+      return {
+        text: '',
+        error: err instanceof Error ? err.message : 'ข้อมูลไม่ถูกต้อง',
+      };
     }
   }, [
     code,
@@ -98,12 +107,20 @@ export default function ScheduleGeneratorModal({
     startDateISO,
   ]);
 
+  const previewText = preview.text;
+  const previewError = preview.error;
+
   if (!isOpen) return null;
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(previewText);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (previewError || !previewText) return;
+    try {
+      await navigator.clipboard.writeText(previewText);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
   };
 
   return (
@@ -230,13 +247,14 @@ export default function ScheduleGeneratorModal({
           </div>
 
           <pre className="mb-4 max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-white/[0.08] bg-[#0A0A0D] p-3.5 font-[family-name:var(--font-mono)] text-xs leading-relaxed text-[#93C5FD]">
-            {previewText}
+            {previewError ?? previewText}
           </pre>
 
           <button
             type="button"
             onClick={handleCopy}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#F1F5F9] py-2.5 text-xs font-semibold text-[#0A0A0D] transition-colors hover:bg-white sm:text-sm"
+            disabled={Boolean(previewError) || !previewText}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#F1F5F9] py-2.5 text-xs font-semibold text-[#0A0A0D] transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
           >
             {copied ? (
               <>

@@ -63,6 +63,49 @@ export function isAllowedImageMimeType(contentType: string): boolean {
   return ALLOWED_IMAGE_MIME_TYPES.has(contentType.toLowerCase().trim());
 }
 
+/** โฟลเดอร์ที่สร้างลิงก์ส่งงานได้ (ห้ามชี้ไปโฟลเดอร์ของ owner) */
+export const DELIVERY_KEY_PREFIX = 'temp-deliveries/';
+
+/**
+ * แปลง URL รูปสาธารณะกลับเป็น object key ของ R2
+ * คืนค่า null หาก URL ไม่ได้อยู่บน host ของ R2_PUBLIC_URL (กันการลบไฟล์ผิด object)
+ */
+export function r2KeyFromPublicUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  const baseUrl = (process.env.R2_PUBLIC_URL ?? '').replace(/\/+$/, '');
+  if (!baseUrl) return null;
+
+  if (!trimmed.startsWith(`${baseUrl}/`)) return null;
+
+  const key = trimmed.slice(baseUrl.length + 1);
+  return key || null;
+}
+
+/** true เมื่อ URL เป็นรูป https บน host ของ R2 เท่านั้น */
+export function isR2PublicUrl(url: string | null | undefined): boolean {
+  return r2KeyFromPublicUrl(url) !== null;
+}
+
+/**
+ * ตรวจอาร์เรย์ URL รูปให้เป็นไฟล์บน R2 ทั้งหมด
+ * คืน null เมื่อข้อมูลไม่ถูกต้อง เพื่อให้ route ตอบ 400 ได้
+ */
+export function normalizeR2ImageUrls(
+  value: unknown,
+  limit = 20
+): string[] | null {
+  if (!Array.isArray(value)) return null;
+
+  const urls = value.map((item) => String(item).trim()).filter(Boolean);
+  if (urls.length > limit) return null;
+  if (!urls.every((url) => isR2PublicUrl(url))) return null;
+
+  return urls;
+}
+
 /**
  * สร้าง Object Key แยกโฟลเดอร์ตามประเภทการใช้งาน
  */

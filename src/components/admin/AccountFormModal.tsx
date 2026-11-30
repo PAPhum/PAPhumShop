@@ -570,7 +570,6 @@ export default function AccountFormModal({
                     className="w-full rounded-lg border border-white/[0.1] bg-[#111216] px-2.5 py-2 font-[family-name:var(--font-mono)] text-xs text-[#F1F5F9] focus:border-[#93C5FD]/60 focus:outline-none sm:text-sm"
                   >
                     <option value="Available">Available</option>
-                    <option value="Installment">Installment</option>
                     <option value="SoldOut">SoldOut</option>
                   </select>
                 </div>

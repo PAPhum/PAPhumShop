@@ -1,20 +1,17 @@
 import { NextRequest } from 'next/server';
 import { revalidateTag } from 'next/cache';
 import { randomBytes } from 'node:crypto';
-import { deleteR2Objects, thumbnailKeyFor } from '@/lib/r2';
+import {
+  DELIVERY_KEY_PREFIX,
+  deleteR2Objects,
+  isR2PublicUrl,
+  r2KeyFromPublicUrl,
+  thumbnailKeyFor,
+} from '@/lib/r2';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
-import { dbErrorResponse } from '@/lib/api-error';
+import { dbErrorResponse, serverErrorResponse } from '@/lib/api-error';
 
 const MAX_PINNED_PER_CATEGORY = 10;
-
-function keyFromPublicUrl(url: string | null | undefined): string | null {
-  const base = (process.env.R2_PUBLIC_URL ?? '').replace(/\/+$/, '');
-  if (!url || !base) return null;
-  if (!url.startsWith(`${base}/`)) return null;
-
-  const key = url.slice(base.length + 1);
-  return key || null;
-}
 
 function toUniqueStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -36,6 +33,14 @@ function normalizePinOrders(value: unknown): Record<string, number> {
 }
 
 export async function GET(req: NextRequest) {
+  try {
+    return await getBanners(req);
+  } catch (err) {
+    return serverErrorResponse('banners.get', err);
+  }
+}
+
+async function getBanners(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.ok) return auth.response;
 
@@ -112,12 +117,23 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  try {
+    return await createBanner(req);
+  } catch (err) {
+    return serverErrorResponse('banners.post', err);
+  }
+}
+
+async function createBanner(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.ok) return auth.response;
 
   const { supabase } = auth.ctx;
 
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object') {
+    return jsonNoStore({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  }
 
   if (body.action === 'create_category') {
     const name = String(body.name ?? '').trim();
@@ -168,6 +184,13 @@ export async function POST(req: NextRequest) {
     return jsonNoStore({ error: 'ไม่พบ URL รูปภาพ' }, { status: 400 });
   }
 
+  if (!isR2PublicUrl(watermarkedUrl)) {
+    return jsonNoStore(
+      { error: 'URL รูปภาพต้องเป็นไฟล์บนพื้นที่จัดเก็บของร้านเท่านั้น' },
+      { status: 400 }
+    );
+  }
+
   const uniqueCategoryIds: string[] = Array.isArray(body.categoryIds)
     ? toUniqueStringArray(body.categoryIds)
     : body.categoryId || body.category_id
@@ -199,6 +222,16 @@ export async function POST(req: NextRequest) {
   const origName = body.originalFilename ?? body.original_filename;
 
   if (origKey && origName) {
+    const keyValue = String(origKey).trim();
+
+    // ต้องเป็นไฟล์ในโฟลเดอร์ส่งงานเท่านั้น กันการอ้างไฟล์โฟลเดอร์ accounts/ (owner-only)
+    if (!keyValue.startsWith(DELIVERY_KEY_PREFIX)) {
+      return jsonNoStore(
+        { error: 'ไฟล์ต้นฉบับต้องอยู่ในโฟลเดอร์ temp-deliveries เท่านั้น' },
+        { status: 400 }
+      );
+    }
+
     const token = randomBytes(16).toString('hex');
     const expiresAt = new Date(
       Date.now() + 7 * 24 * 60 * 60 * 1000
@@ -207,7 +240,7 @@ export async function POST(req: NextRequest) {
     const { error: deliveryError } = await supabase.from('deliveries').insert({
       token,
       banner_id: banner.id,
-      original_r2_key: String(origKey),
+      original_r2_key: keyValue,
       original_filename: String(origName),
       expires_at: expiresAt,
     });
@@ -222,12 +255,23 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  try {
+    return await updateBanner(req);
+  } catch (err) {
+    return serverErrorResponse('banners.patch', err);
+  }
+}
+
+async function updateBanner(req: NextRequest) {
   const auth = await requireAdmin();
   if (!auth.ok) return auth.response;
 
   const { supabase } = auth.ctx;
 
-  const body = await req.json();
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object') {
+    return jsonNoStore({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
+  }
 
   if (body.action === 'reorder_pinned' && Array.isArray(body.orderedBannerIds)) {
     const ids = body.orderedBannerIds.map((id: unknown) => String(id));
@@ -494,6 +538,14 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  try {
+    return await deleteBanner(req);
+  } catch (err) {
+    return serverErrorResponse('banners.delete', err);
+  }
+}
+
+async function deleteBanner(req: NextRequest) {
   const auth = await requireAdmin({ ownerOnly: true });
   if (!auth.ok) return auth.response;
 
@@ -523,7 +575,7 @@ export async function DELETE(req: NextRequest) {
   }
 
   const keys = new Set<string>();
-  const watermarkedKey = keyFromPublicUrl(banner?.watermarked_url);
+  const watermarkedKey = r2KeyFromPublicUrl(banner?.watermarked_url);
   if (watermarkedKey) {
     keys.add(watermarkedKey);
     const thumbKey = thumbnailKeyFor(watermarkedKey);
@@ -532,7 +584,7 @@ export async function DELETE(req: NextRequest) {
 
   for (const row of deliveryRows ?? []) {
     const key = String(row.original_r2_key ?? '').trim();
-    if (key) keys.add(key);
+    if (key.startsWith(DELIVERY_KEY_PREFIX)) keys.add(key);
   }
 
   if (keys.size > 0) {

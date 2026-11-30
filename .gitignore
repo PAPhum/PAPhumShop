@@ -1,4 +1,4 @@
-﻿# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
 # dependencies
 /node_modules
@@ -40,5 +40,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# สถานะของ script backfill thumbnail
+# local reference dumps (not source of truth)
+/project-code.md
+/req-code.md
+
+# สถานะชั่วคราวของ script backfill thumbnail
 .backfill-thumbs.json

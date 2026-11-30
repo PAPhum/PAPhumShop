@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - ค่า `status` เป็น PascalCase (`Available | Installment | SoldOut | Unavailable`)
-- ห้าม drop/create ตารางหรือ view ที่มีอยู่; migration ใหม่เริ่ม `008_` และใช้ `if not exists`
+- ห้าม drop/create ตารางหรือ view ที่มีอยู่; migration ใหม่เริ่ม `010_` และใช้ `if not exists`
 - admin route ต้องผ่าน `requireAdmin()` (session + role) และตอบด้วย `Cache-Control: no-store`
 - ไม่มี emoji ใน UI, ไอคอนจาก `lucide-react` เท่านั้น
 - รูปทุกไฟล์ต้องเป็น WebP ฝั่ง client ก่อนอัปโหลด (ยกเว้นไฟล์ต้นฉบับส่งงาน)
@@ -98,7 +98,7 @@
 
 ### Task 10: ฐานข้อมูล + เอกสาร
 
-**Files:** Create `supabase/migrations/008_indexes.sql`, `scripts/backfill-thumbs.mjs` · Modify `AGENTS.md`
+**Files:** Create `supabase/migrations/010_indexes.sql`, `scripts/backfill-thumbs.mjs` · Modify `AGENTS.md`
 
 - [x] migration 008 (idempotent, guard ด้วย `to_regclass`/`information_schema`)
 - [x] script backfill thumbnail (อ่าน/เขียนผ่าน S3 API ไม่ผ่าน r2.dev)

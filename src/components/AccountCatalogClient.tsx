@@ -19,7 +19,7 @@ interface AccountCatalogClientProps {
   initialAccounts?: StoreAccount[];
 }
 
-type PublicStatusFilter = 'Available' | 'Installment' | 'SoldOut';
+type PublicStatusFilter = 'Available' | 'SoldOut';
 
 const HIDDEN_PLAN_TAGS = new Set(['ผ่อนรายสัปดาห์', 'ผ่อนรายเดือน']);
 
@@ -88,8 +88,6 @@ export default function AccountCatalogClient({
   const counts = useMemo(() => {
     return {
       Available: sourceAccounts.filter((a) => a.status === 'Available').length,
-      Installment: sourceAccounts.filter((a) => a.status === 'Installment')
-        .length,
       SoldOut: sourceAccounts.filter((a) => a.status === 'SoldOut').length,
     };
   }, [sourceAccounts]);
@@ -169,11 +167,10 @@ export default function AccountCatalogClient({
           </div>
         )}
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {(
             [
               { key: 'Available', label: 'พร้อมขาย' },
-              { key: 'Installment', label: 'ติดผ่อน' },
               { key: 'SoldOut', label: 'ขายแล้ว' },
             ] as const
           ).map((tab) => (

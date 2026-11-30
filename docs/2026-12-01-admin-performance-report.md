@@ -78,7 +78,7 @@
 
 ### 2.9 เอกสาร/เครื่องมือ
 - `AGENTS.md`: แก้ให้ตรงความจริง — **ไม่มี PIN แล้ว** (`007_remove_pin_and_secrets.sql`), ไม่มี Google Sheets sync, ไม่มี `middleware.ts`
-- `supabase/migrations/008_indexes.sql`: index ที่ขาด (idempotent, guard ด้วย `to_regclass`)
+- `supabase/migrations/010_indexes.sql`: index ที่ขาด (idempotent, guard ด้วย `to_regclass`)
 - `scripts/backfill-thumbs.mjs`: สร้าง thumbnail ให้รูปเก่าโดยอ่าน/เขียนผ่าน S3 API (ไม่ผ่าน `r2.dev` ที่มี rate limit)
 
 ---
@@ -127,7 +127,7 @@ Cloudflare Dashboard → R2 → bucket → **Settings → Object lifecycle rules
    select tablename, indexname, indexdef from pg_indexes
    where schemaname = 'public' order by tablename, indexname;
    ```
-2. ถ้าไม่มี index พวกนี้ ให้รัน `supabase/migrations/008_indexes.sql` บน **staging ก่อน** แล้วจึงรัน production
+2. ถ้าไม่มี index พวกนี้ ให้รัน `supabase/migrations/010_indexes.sql` บน **staging ก่อน** แล้วจึงรัน production
 3. เอาผลที่ได้อัปเดตลง `supabase/migrations/DB.md` (ตอนนี้ DB.md ไม่มี dump index เลย)
 
 ### 5.3 ตรวจหลัง deploy

@@ -160,7 +160,7 @@ PATCH ที่แก้ผลงานคืนแถวที่อัปเ�
 
 **D — ฐานข้อมูล**
 16. รัน read-only `pg_indexes` เก็บผลลง `DB.md`
-17. migration `008_indexes.sql` (`if not exists` เท่านั้น) ตามผลจริงที่วัดได้
+17. migration `010_indexes.sql` (`if not exists` เท่านั้น) ตามผลจริงที่วัดได้
 
 **E — เอกสาร**
 18. แก้ `AGENTS.md` ให้ตรงความจริง (PIN ถูกลบใน `007_remove_pin_and_secrets.sql`,
@@ -177,7 +177,7 @@ PATCH ที่แก้ผลงานคืนแถวที่อัปเ�
 ## 7. ข้อจำกัดที่ต้องยึด
 
 - อยู่ใน free tier: R2 ≤ 10 GB, ไม่มีบริการเสียเงินใหม่
-- ห้าม drop/สร้างตารางหรือ view ที่มีอยู่; migration ใหม่เริ่ม `008_`
+- ห้าม drop/สร้างตารางหรือ view ที่มีอยู่; migration ใหม่เริ่ม `010_`
 - ค่า `status` เป็น PascalCase; ห้ามแตะ policy ของ `accounts`
 - admin route ต้องมี session + role ครบ (และ PIN ตามเอกสารเก่า — ซึ่งถูกถอดออกแล้ว)
 - ไม่มี emoji ใน UI, ไอคอนจาก `lucide-react`

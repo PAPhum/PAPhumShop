@@ -1,6 +1,6 @@
 export type AdminRole = 'owner' | 'staff';
 
-export type AccountStatus = 'Available' | 'Installment' | 'SoldOut';
+export type AccountStatus = 'Available' | 'SoldOut';
 
 export interface AccountPublic {
   id: string;
@@ -50,18 +50,6 @@ export interface BannerCategorySection extends BannerCategory {
   pinned_banners: BannerItem[];
   total_count: number;
 }
-
-export interface DeliveryRecord {
-  id: string;
-  token: string;
-  banner_id: string | null;
-  original_r2_key: string;
-  original_filename: string;
-  expires_at: string;
-  created_at: string;
-}
-
-export type DeliveryItem = DeliveryRecord;
 
 export interface InstallmentSettings {
   id: number;

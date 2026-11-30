@@ -3,28 +3,15 @@ import { revalidateTag } from 'next/cache';
 import { AccountStatus } from '@/types/database';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
 import { dbErrorResponse, serverErrorResponse } from '@/lib/api-error';
-import { deleteR2Objects, thumbnailKeyFor } from '@/lib/r2';
+import {
+  deleteR2Objects,
+  isR2PublicUrl,
+  normalizeR2ImageUrls,
+  r2KeyFromPublicUrl,
+  thumbnailKeyFor,
+} from '@/lib/r2';
 
-const VALID_STATUSES: AccountStatus[] = ['Available', 'Installment', 'SoldOut'];
-
-function extractR2KeyFromUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-
-  const baseUrl = (process.env.R2_PUBLIC_URL ?? '').replace(/\/+$/, '');
-  if (baseUrl && trimmed.startsWith(`${baseUrl}/`)) {
-    return trimmed.slice(baseUrl.length + 1) || null;
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    const key = parsed.pathname.replace(/^\/+/, '');
-    return key || null;
-  } catch {
-    return null;
-  }
-}
+const VALID_STATUSES: AccountStatus[] = ['Available', 'SoldOut'];
 
 export async function PATCH(
   req: NextRequest,
@@ -72,6 +59,21 @@ export async function PATCH(
       return jsonNoStore({ error: 'กรุณาอัปโหลดรูปป้ายหลักก่อนบันทึก' }, { status: 400 });
     }
 
+    if (!isR2PublicUrl(nextMainUrl)) {
+      return jsonNoStore(
+        { error: 'รูปป้ายหลักต้องเป็นไฟล์บนพื้นที่จัดเก็บของร้านเท่านั้น' },
+        { status: 400 }
+      );
+    }
+
+    const nextGalleryUrls = normalizeR2ImageUrls(body.gallery_urls ?? []);
+    if (nextGalleryUrls === null) {
+      return jsonNoStore(
+        { error: 'รูปในแกลเลอรีต้องเป็นไฟล์บนพื้นที่จัดเก็บของร้าน (ไม่เกิน 20 รูป)' },
+        { status: 400 }
+      );
+    }
+
     const { data: beforeRow } = await supabase
       .from('accounts')
       .select('main_image_url, gallery_urls')
@@ -83,9 +85,6 @@ export async function PATCH(
       : 'Available';
 
     const priceNum = Math.max(0, Number(body.price) || 0);
-    const nextGalleryUrls: string[] = Array.isArray(body.gallery_urls)
-      ? body.gallery_urls.map((u: unknown) => String(u))
-      : [];
 
     const updateData = {
       code,
@@ -122,7 +121,7 @@ export async function PATCH(
       const orphanKeys = new Set<string>();
       for (const oldUrl of oldUrls) {
         if (!keepUrls.has(oldUrl)) {
-          const key = extractR2KeyFromUrl(oldUrl);
+          const key = r2KeyFromPublicUrl(oldUrl);
           if (key) {
             orphanKeys.add(key);
             const thumbKey = thumbnailKeyFor(key);
@@ -174,7 +173,7 @@ export async function DELETE(
 
     if (existing) {
       const keys = new Set<string>();
-      const mainKey = extractR2KeyFromUrl(existing.main_image_url);
+      const mainKey = r2KeyFromPublicUrl(existing.main_image_url);
       if (mainKey) {
         keys.add(mainKey);
         const thumbKey = thumbnailKeyFor(mainKey);
@@ -183,7 +182,7 @@ export async function DELETE(
 
       if (Array.isArray(existing.gallery_urls)) {
         for (const url of existing.gallery_urls) {
-          const k = extractR2KeyFromUrl(String(url));
+          const k = r2KeyFromPublicUrl(String(url));
           if (k) {
             keys.add(k);
             const thumbKey = thumbnailKeyFor(k);
