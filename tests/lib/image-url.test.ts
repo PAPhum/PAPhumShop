@@ -28,6 +28,10 @@ describe('toThumbnailUrl', () => {
     expect(toThumbnailUrl('https://example.com/portfolio/2026/12/abc.webp')).toBeNull();
   });
 
+  it('returns null for local asset paths that have no thumbnail sibling', () => {
+    expect(toThumbnailUrl('/images/logo.webp')).toBeNull();
+  });
+
   it('keeps the query string after the thumbnail name', () => {
     expect(toThumbnailUrl(`${R2}/portfolio/2026/12/abc.webp?v=2`)).toBe(
       `${R2}/portfolio/2026/12/abc_thumb.webp?v=2`

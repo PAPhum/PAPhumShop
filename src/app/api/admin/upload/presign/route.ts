@@ -47,7 +47,7 @@ interface PresignedFile {
 
 type Validation =
   | { ok: true; value: FileRequest }
-  | { ok: false; error: string };
+  | { ok: false; error: string; status?: number };
 
 function validateFile(raw: unknown, role: string): Validation {
   if (!raw || typeof raw !== 'object') {
@@ -62,7 +62,7 @@ function validateFile(raw: unknown, role: string): Validation {
   }
 
   if (folder === 'accounts' && role !== 'owner') {
-    return { ok: false, error: 'เฉพาะ Owner เท่านั้น' };
+    return { ok: false, error: 'เฉพาะ Owner เท่านั้น', status: 403 };
   }
 
   const contentType = String(body.contentType ?? '').toLowerCase().trim();
@@ -194,7 +194,10 @@ export async function POST(req: NextRequest) {
       for (const raw of batch) {
         const result = validateFile(raw, role);
         if (!result.ok) {
-          return jsonNoStore({ error: result.error }, { status: 400 });
+          return jsonNoStore(
+            { error: result.error },
+            { status: result.status ?? 400 }
+          );
         }
         const file = result.value;
         const key = buildSiblingKey(file.folder, baseId, file.suffix, file.filename);
@@ -209,7 +212,10 @@ export async function POST(req: NextRequest) {
     // โหมดเดิม: ไฟล์เดียว
     const single = validateFile(body, role);
     if (!single.ok) {
-      return jsonNoStore({ error: single.error }, { status: 400 });
+      return jsonNoStore(
+        { error: single.error },
+        { status: single.status ?? 400 }
+      );
     }
 
     const signed = await signOne(config, single.value);

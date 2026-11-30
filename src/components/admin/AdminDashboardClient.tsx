@@ -85,6 +85,7 @@ export default function AdminDashboardClient({
   const [accounts, setAccounts] = useState<AccountPublic[]>(initialAccounts);
   const [categories, setCategories] =
     useState<CategoryAdminRow[]>(initialCategories);
+  const [categoriesRefresh, setCategoriesRefresh] = useState(0);
   const [settings, setSettings] =
     useState<InstallmentSettings>(initialSettings);
 
@@ -548,17 +549,13 @@ export default function AdminDashboardClient({
         <div className="space-y-6">
           <BannerCategoryManager
             initialCategories={categories}
+            refreshToken={categoriesRefresh}
             onCategoriesUpdated={(updated) => setCategories(updated)}
           />
 
           <BannerBulkUploader
             categories={categories}
-            onCategoryCreated={(newCat) =>
-              setCategories((prev) => [
-                ...prev,
-                { ...newCat, total_count: 0, pinned_count: 0 },
-              ])
-            }
+            onUploaded={() => setCategoriesRefresh((v) => v + 1)}
           />
         </div>
       )}

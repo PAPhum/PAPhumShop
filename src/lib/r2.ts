@@ -3,7 +3,6 @@ import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
-  DeleteObjectCommand,
   DeleteObjectsCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -155,6 +154,14 @@ let cachedDefaultClient: { fingerprint: string; client: S3Client } | null = null
  * (type ของ `send` ในเวอร์ชัน SDK ที่ติดตั้งอยู่ resolve ไม่ตรง จึงผ่าน helper นี้จุดเดียว)
  */
 type R2Sendable = { send(command: unknown): Promise<unknown> };
+
+/**
+ * คีย์ของ thumbnail ที่อยู่คู่กับรูปหลัก (ใช้ตอนลบไฟล์ ไม่ให้ thumb ค้างใน R2)
+ */
+export function thumbnailKeyFor(key: string): string | null {
+  if (!key.toLowerCase().endsWith('.webp')) return null;
+  return key.replace(/\.webp$/i, '_thumb.webp');
+}
 
 async function sendCommand<T>(client: S3Client, command: unknown): Promise<T> {
   return (client as unknown as R2Sendable).send(command) as Promise<T>;

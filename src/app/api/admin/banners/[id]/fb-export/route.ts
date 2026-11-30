@@ -28,6 +28,7 @@ export async function GET(
       .from('deliveries')
       .select('original_r2_key, original_filename')
       .eq('banner_id', id)
+      .gt('expires_at', new Date().toISOString())
       .order('expires_at', { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -43,7 +44,16 @@ export async function GET(
       );
     }
 
-    const source = await getR2ObjectBuffer(String(delivery.original_r2_key));
+    let source: Buffer;
+    try {
+      source = await getR2ObjectBuffer(String(delivery.original_r2_key));
+    } catch {
+      // ไฟล์ถูกลบไปแล้ว (ลิงก์หมดอายุ / R2 lifecycle rule)
+      return jsonNoStore(
+        { error: 'ไฟล์ต้นฉบับของรูปนี้หมดอายุแล้ว' },
+        { status: 404 }
+      );
+    }
 
     const output = await sharp(source)
       .rotate()

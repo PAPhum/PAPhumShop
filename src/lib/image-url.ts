@@ -33,6 +33,8 @@ export function isOptimizableImageUrl(url: string | null | undefined): boolean {
 export function toThumbnailUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   if (!/\.webp(\?.*)?$/i.test(url)) return null;
+  // เฉพาะไฟล์ที่อยู่บน host ของเรา — ไฟล์ในโปรเจกต์ (ขึ้นต้นด้วย /) ไม่มี thumb คู่กัน
+  if (!url.startsWith('http')) return null;
   if (!isOptimizableImageUrl(url)) return null;
   return url.replace(/\.webp(\?.*)?$/i, '_thumb.webp$1');
 }

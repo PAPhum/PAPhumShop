@@ -51,16 +51,24 @@ function readCachedRole(userId: string): AdminRole | null {
  * หา user id โดยไม่ต้องยิง network ถ้าโปรเจกต์ใช้ asymmetric JWT key
  * (getClaims ตรวจลายเซ็นด้วย JWKS ที่ cache ไว้) — ถ้าใช้ไม่ได้ให้ fallback ไป getUser()
  * ซึ่งเป็น network call ไป Supabase Auth เหมือนเดิม
+ *
+ * `verifyRevocation` = true สำหรับ route ที่แตะข้อมูลสำคัญ: getClaims ไม่รู้ว่าผู้ใช้
+ * ถูกลบ/แบนไปแล้ว จึงต้องถาม GoTrue ตรง ๆ
  */
-async function resolveUser(supabase: ServerSupabase): Promise<AdminUser | null> {
-  try {
-    const { data, error } = await supabase.auth.getClaims();
-    const sub = data?.claims?.sub;
-    if (!error && typeof sub === 'string' && sub) {
-      return { id: sub, email: (data?.claims?.email as string | undefined) ?? null };
+async function resolveUser(
+  supabase: ServerSupabase,
+  verifyRevocation: boolean
+): Promise<AdminUser | null> {
+  if (!verifyRevocation) {
+    try {
+      const { data, error } = await supabase.auth.getClaims();
+      const sub = data?.claims?.sub;
+      if (!error && typeof sub === 'string' && sub) {
+        return { id: sub, email: (data?.claims?.email as string | undefined) ?? null };
+      }
+    } catch {
+      // getClaims ใช้ไม่ได้ (เช่นโปรเจกต์ยังใช้ symmetric secret) → fallback ด้านล่าง
     }
-  } catch {
-    // getClaims ใช้ไม่ได้ (เช่นโปรเจกต์ยังใช้ symmetric secret) → fallback ด้านล่าง
   }
 
   const {
@@ -75,7 +83,7 @@ export async function requireAdmin(options?: {
   ownerOnly?: boolean;
 }): Promise<AdminGuardResult> {
   const supabase = await createSupabaseServerClient();
-  const user = await resolveUser(supabase);
+  const user = await resolveUser(supabase, Boolean(options?.ownerOnly));
 
   if (!user) {
     return {
@@ -129,13 +137,4 @@ export async function requireAdmin(options?: {
   }
 
   return { ok: true, ctx: { supabase, user, role } };
-}
-
-/** ล้าง cache สิทธิ์ — ใช้เมื่อ role ถูกเปลี่ยนระหว่าง session */
-export function clearAdminRoleCache(userId?: string): void {
-  if (userId) {
-    roleCache.delete(userId);
-    return;
-  }
-  roleCache.clear();
 }

@@ -15,7 +15,7 @@ interface BannerRow {
  * client ปลอมที่เลียนแบบ PostgREST: select().order().range() คืนข้อมูลทีละหน้า
  * พร้อมบันทึกว่าเรียกกี่ครั้ง (ต้องเป็น 1 ครั้งต่อหน้า ไม่ใช่ 1 ครั้งต่อหมวด)
  */
-function makeClient(rows: BannerRow[]) {
+function makeClient(rows: BannerRow[], maxRows = Number.POSITIVE_INFINITY) {
   const rangeCalls: number[] = [];
 
   const client = {
@@ -27,7 +27,8 @@ function makeClient(rows: BannerRow[]) {
               return {
                 async range(from: number, to: number) {
                   rangeCalls.push(from);
-                  return { data: rows.slice(from, to + 1), error: null };
+                  const end = Math.min(to + 1, from + maxRows);
+                  return { data: rows.slice(from, end), error: null };
                 },
               };
             },
@@ -56,7 +57,8 @@ describe('getBannerCountsByCategory', () => {
     const counts = await getBannerCountsByCategory(client, ['cat-a']);
 
     expect(counts.get('cat-a')).toEqual({ total_count: 140, pinned_count: 70 });
-    expect(rangeCalls).toEqual([0]);
+    // หน้าสุดท้ายจะมีการยิง probe เพิ่ม 1 ครั้งเพื่อยืนยันว่าไม่มีข้อมูลเหลือ
+    expect(rangeCalls).toEqual([0, 140]);
   });
 
   it('pages through more than 1000 rows instead of stopping early', async () => {
@@ -67,7 +69,18 @@ describe('getBannerCountsByCategory', () => {
 
     expect(counts.get('cat-b')?.total_count).toBe(1450);
     expect(counts.get('cat-b')?.pinned_count).toBe(290);
-    expect(rangeCalls).toEqual([0, 1000]);
+    expect(rangeCalls).toEqual([0, 1000, 1450]);
+  });
+
+  it('keeps scanning when the server returns fewer rows than requested (max-rows)', async () => {
+    // จำลอง PostgREST ที่ตั้ง db-max-rows ไว้ 500 แม้จะขอ 1000
+    const rows = makeRows(1200, 'cat-c');
+    const { client, rangeCalls } = makeClient(rows, 500);
+
+    const counts = await getBannerCountsByCategory(client, ['cat-c']);
+
+    expect(counts.get('cat-c')?.total_count).toBe(1200);
+    expect(rangeCalls.length).toBeGreaterThan(2);
   });
 
   it('ignores categories that are not requested and rows with no categories', async () => {
@@ -83,6 +96,17 @@ describe('getBannerCountsByCategory', () => {
     expect(counts.get('cat-a')).toEqual({ total_count: 1, pinned_count: 0 });
     expect(counts.get('cat-empty')).toEqual({ total_count: 0, pinned_count: 0 });
     expect(counts.has('cat-z')).toBe(false);
+  });
+
+  it('counts a row once even if it lists the same category twice', async () => {
+    const rows: BannerRow[] = [
+      { id: '1', category_ids: ['cat-a', 'cat-a'], pinned_category_ids: ['cat-a'] },
+    ];
+    const { client } = makeClient(rows);
+
+    const counts = await getBannerCountsByCategory(client, ['cat-a']);
+
+    expect(counts.get('cat-a')).toEqual({ total_count: 1, pinned_count: 1 });
   });
 
   it('does not hit the database when no categories are requested', async () => {

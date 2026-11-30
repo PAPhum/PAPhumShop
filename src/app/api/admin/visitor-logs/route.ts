@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
 
     let listQuery = supabase
       .from('visitor_logs')
-      .select('*', { count: 'estimated' })
+      .select('*', { count: 'exact' })
       .order('visited_at', { ascending: false });
 
     if (query) {
@@ -126,6 +126,9 @@ export async function DELETE() {
     if (error) {
       return dbErrorResponse('visitor_logs.clear', error, 400);
     }
+
+    // ล้างสถิติที่แคชไว้ ไม่งั้นตัวเลขบนการ์ดค้างอยู่ 60 วินาทีหลังล้างข้อมูล
+    statsCache = null;
 
     return jsonNoStore({ ok: true });
   } catch (err) {

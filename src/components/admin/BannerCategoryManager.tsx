@@ -37,6 +37,8 @@ export interface CategoryAdminRow extends BannerCategory {
 interface BannerCategoryManagerProps {
   initialCategories: CategoryAdminRow[];
   onCategoriesUpdated: (categories: CategoryAdminRow[]) => void;
+  /** เปลี่ยนค่าเมื่อมีการอัปโหลดผลงานใหม่ เพื่อให้ตัวเลขจำนวนรูปอัปเดต */
+  refreshToken?: number;
 }
 
 /** ใช้ thumbnail ถ้ามี — ถ้าไฟล์ thumb ไม่มี (รูปเก่า) ให้ถอยไปใช้รูปเต็ม */
@@ -95,6 +97,7 @@ async function uploadLogoWebP(file: File): Promise<string> {
 export default function BannerCategoryManager({
   initialCategories,
   onCategoriesUpdated,
+  refreshToken = 0,
 }: BannerCategoryManagerProps) {
   const [expanded, setExpanded] = useState(false);
   const [rows, setRows] = useState<CategoryAdminRow[]>(initialCategories);
@@ -154,6 +157,28 @@ export default function BannerCategoryManager({
   };
 
   // หมวดหมู่ถูกโหลดมาจาก server แล้ว (initialCategories) — ไม่ต้องยิงซ้ำตอน mount
+  // แต่ถ้ามีการอัปโหลดผลงานใหม่ ให้ดึงตัวเลขจำนวนรูปมาอัปเดต (1 query)
+  useEffect(() => {
+    if (refreshToken <= 0) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    fetch('/api/admin/banner-categories', { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { categories?: CategoryAdminRow[] } | null) => {
+        if (cancelled || !data?.categories) return;
+        setRows(data.categories);
+        onCategoriesUpdated(data.categories);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshToken]);
 
   // ปิด Modal เมื่อกดปุ่ม ESC
   useEffect(() => {
@@ -450,6 +475,17 @@ export default function BannerCategoryManager({
           )
         )
       );
+      setSelectedCategory((prev) =>
+        prev
+          ? {
+              ...prev,
+              pinned_count: Math.max(
+                0,
+                prev.pinned_count + (nextPinned ? 1 : -1)
+              ),
+            }
+          : null
+      );
       // อัปเดตตัวเลขในรายการหมวดหมู่ (1 query) โดยไม่ต้องดึงรายการรูปทั้งหมวดใหม่
       await loadCategories();
     } finally {
@@ -468,7 +504,12 @@ export default function BannerCategoryManager({
     const [moved] = copy.splice(pinnedIndex, 1);
     copy.splice(target, 0, moved);
 
-    setCategoryBanners([...copy, ...unpinnedList]);
+    setCategoryBanners(
+      sortCategoryBanners([
+        ...copy.map((item, index) => ({ ...item, pin_order: index + 1 })),
+        ...unpinnedList,
+      ])
+    );
 
     await fetch('/api/admin/banners', {
       method: 'PATCH',
@@ -498,14 +539,18 @@ export default function BannerCategoryManager({
       const link = document.createElement('a');
       link.href = url;
       link.download = `FB-${banner.code ?? 'image'}.jpg`;
+      document.body.appendChild(link);
       link.click();
-      URL.revokeObjectURL(url);
+      link.remove();
+      // ให้เบราว์เซอร์เริ่มดาวน์โหลดก่อนแล้วค่อยคืนหน่วยความจำ
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
     } finally {
       setFbBusyId(null);
     }
   };
 
-  const handleDeleteBanner = async (bannerId: string) => {    if (!selectedCategory || !window.confirm('ยืนยันการลบรูปผลงานนี้?')) return;
+  const handleDeleteBanner = async (bannerId: string) => {
+    if (!selectedCategory || !window.confirm('ยืนยันการลบรูปผลงานนี้?')) return;
     const res = await fetch(
       `/api/admin/banners?id=${encodeURIComponent(bannerId)}`,
       { method: 'DELETE' }

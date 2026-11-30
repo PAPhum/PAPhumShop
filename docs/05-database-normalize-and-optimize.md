@@ -1057,3 +1057,11 @@ select status, count(*) from public.accounts group by 1 order by 2 desc;
 ```
 
 > ผลจาก query เหล่านี้คือ "ความจริง" ที่ต้องเอามาแทนที่สมมติฐานในเอกสารทั้งชุดนี้ — ถ้าผลออกมาไม่ตรงกับข้อ 2 ถือว่าข้อ 2 คือรายการที่ต้องแก้ ไม่ใช่รายการที่ต้องเชื่อ
+
+
+---
+
+## อัปเดต 2026-12-01 — index เพิ่มเติม
+
+- `supabase/migrations/008_indexes.sql` เพิ่ม index แบบ idempotent: GIN บน `banners(category_ids)` / `banners(pinned_category_ids)`, `deliveries(banner_id)`, `deliveries(expires_at)`, `accounts(status, created_at desc)`, `visitor_logs(visited_at desc)`, `banner_categories(sort_order)`
+- ยังไม่มี dump `pg_indexes` ของ production ใน `DB.md` — ควร query เก็บก่อนตัดสินใจรัน

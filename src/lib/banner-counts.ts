@@ -44,8 +44,9 @@ export async function getBannerCountsByCategory(
         ? record.pinned_category_ids.map((v) => String(v))
         : [];
 
-      for (const raw of categories) {
-        const key = String(raw);
+      const rowCategories = new Set(categories.map((value) => String(value)));
+
+      for (const key of rowCategories) {
         const entry = counts.get(key);
         if (!entry) continue;
         entry.total_count += 1;
@@ -53,8 +54,8 @@ export async function getBannerCountsByCategory(
       }
     }
 
-    if (rows.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
+    if (rows.length === 0) break;
+    from += rows.length;
   }
 
   return counts;

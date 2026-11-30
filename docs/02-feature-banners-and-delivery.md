@@ -409,3 +409,14 @@ RLS ของ `banners` ให้ anon อ่านเฉพาะ `is_public = 
 
 > หมายเหตุ: `banners` บน production ไม่มีคอลัมน์ `original_r2_key` — ต้นฉบับเก็บอยู่ใน `deliveries.original_r2_key` เท่านั้น ถ้า URL ไม่ขึ้นต้นด้วย `R2_PUBLIC_URL` จะไม่ลบ object (กันลบไฟล์นอก bucket)
 > ยังค้าง: ตั้ง lifecycle rule 7 วันของ prefix `temp-deliveries` (งานฝั่ง R2 console ไม่ใช่โค้ด)
+
+
+---
+
+## อัปเดต 2026-12-01 — pipeline รูปและไฟล์ส่งงาน
+
+- อัปโหลดใช้ presign แบบหลายไฟล์ (`POST /api/admin/upload/presign` รับ `files: []` สูงสุด 10) และอัปโหลดพร้อมกัน 3 ไฟล์ — ไฟล์ในชุดใช้ base key เดียวกัน
+- ทุกผลงานมี thumbnail 480px ที่ `<key>_thumb.webp` สร้างตอนอัปโหลด และ backfill รูปเก่าด้วย `scripts/backfill-thumbs.mjs`
+- ไฟล์ต้นฉบับส่งงานยังอัปโหลดแบบไม่แปลง (`temp-deliveries/`) และลิงก์อายุ 7 วัน
+- เพิ่ม `GET /api/admin/banners/[id]/fb-export` — สร้าง JPEG 2048px (sharpen + sRGB) จากต้นฉบับสำหรับโพสต์ Facebook ใช้ได้เฉพาะผลงานที่ต้นฉบับยังไม่หมดอายุ
+- แนะนำตั้ง R2 Lifecycle Rule ลบ `temp-deliveries/` ที่ 8 วัน (ต้นฉบับเฉลี่ย ~5 MB/รูป)

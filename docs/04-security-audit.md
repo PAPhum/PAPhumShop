@@ -644,3 +644,12 @@ const nextConfig: NextConfig = {
 | H-3 | ย้ายตัวนับ brute-force PIN จาก in-memory ไปเก็บในตาราง `pin_attempts` ผ่าน service role (คงอยู่ข้าม serverless instance) และคงอายุ PIN cookie 30 วันตามความต้องการใช้งานจริง | `src/lib/pin-attempts.ts`, `src/lib/pin-token.ts`, `src/app/api/admin/pin/route.ts`, `supabase/migrations/003_pin_attempts.sql` |
 | M-3 | ปิดการส่ง `error.message` / `err.message` จาก Postgres และ crypto กลับไปยัง client ในทุก admin route; บันทึกรายละเอียดลง server log พร้อมปิดบังคีย์อ่อนไหว | `src/lib/logger.ts`, `src/lib/api-error.ts`, `src/app/api/admin/**` |
 | L-1 / L-2 | ครอบ `try/catch` ให้ `decodeURIComponent` ใน `/id/[code]` และ `/banners/[slug]` และ escape `%`, `_`, `\` ก่อนส่งเข้า `.ilike()` | `src/app/id/[code]/page.tsx`, `src/app/banners/[slug]/page.tsx`, `src/lib/public-data.ts` |
+
+---
+
+## อัปเดต 2026-12-01 — auth guard
+
+- `requireAdmin()` ใช้ `supabase.auth.getClaims()` ตรวจ JWT ในเครื่อง (JWKS cache) แทน `getUser()` และ fallback ไป `getUser()` อัตโนมัติถ้าโปรเจกต์ยังใช้ symmetric key
+- role ถูกแคช 60 วินาทีในหน่วยความจำ (คีย์ = user id) — ถอดสิทธิ์มีผลช้าสุด 1 นาที
+- route ที่ส่ง `ownerOnly: true` ยังเรียก `getUser()` เสมอ เพื่อให้ตรวจการถูกลบ/แบนผู้ใช้ได้ทันที
+- PIN ถูกถอดออกจากระบบแล้ว (migration 007) — ไม่มี `paphum_admin_pin_ok` ในโค้ด

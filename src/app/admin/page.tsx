@@ -24,6 +24,14 @@ async function AdminContent() {
       return <AdminLoginForm />;
     }
 
+    if (auth.response.status >= 500) {
+      return (
+        <div className="mx-auto max-w-md rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-300">
+          โหลดข้อมูลหลังบ้านไม่สำเร็จ กรุณาลองใหม่อีกครั้ง
+        </div>
+      );
+    }
+
     return (
       <div className="mx-auto max-w-md rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-300">
         บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบหลังบ้าน (กรุณาเพิ่ม user_id ลงตาราง admin_roles)
@@ -53,10 +61,16 @@ async function AdminContent() {
     ]);
 
   const categoryList = (categoriesData ?? []) as BannerCategory[];
-  const counts = await getBannerCountsByCategory(
-    supabase,
-    categoryList.map((cat) => cat.id)
-  );
+  let counts = new Map<string, { total_count: number; pinned_count: number }>();
+  try {
+    counts = await getBannerCountsByCategory(
+      supabase,
+      categoryList.map((cat) => cat.id)
+    );
+  } catch {
+    // ตัวเลขบนการ์ดหมวดหมู่ไม่ควรทำให้ทั้งหน้าพัง
+    counts = new Map();
+  }
 
   const username = (user.email ?? 'admin').split('@')[0];
 

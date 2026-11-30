@@ -124,12 +124,12 @@ function parseBindingTags(tags: string[], fallbackPrice: number) {
   };
 }
 
-async function uploadWebPToR2(file: File): Promise<string> {
+async function uploadWebPToR2(file: File, withThumb = false): Promise<string> {
   const webpBlob = await processImageToWebP(file, { quality: 0.9, maxWidth: 1800 });
-  // thumbnail เล็กสำหรับแสดงในหลังบ้าน (ลดขนาดที่โหลดจาก ~500 KB เหลือ ~40 KB)
-  const thumbBlob = await processImageToThumbnail(webpBlob, 480, 0.75).catch(
-    () => null
-  );
+  // thumbnail เฉพาะรูปหลักที่ถูกแสดงในหลังบ้าน (gallery ไม่ได้ใช้ thumb)
+  const thumbBlob = withThumb
+    ? await processImageToThumbnail(webpBlob, 480, 0.75).catch(() => null)
+    : null;
 
   const base = file.name.replace(/\.[^.]+$/, '');
   const payloadFiles: {
@@ -348,7 +348,7 @@ export default function AccountFormModal({
     setUploadingMain(true);
     setError(null);
     try {
-      const url = await uploadWebPToR2(file);
+      const url = await uploadWebPToR2(file, true);
       setMainImageUrl(url);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'อัปโหลดรูปหลักไม่สำเร็จ');
@@ -366,18 +366,35 @@ export default function AccountFormModal({
     setError(null);
 
     try {
-      // อัปโหลดพร้อมกันสูงสุด 3 ไฟล์ — ไม่ต้องรอทีละรูปจนครบ 10 รูป
-      let cursor = 0;
+      // อัปโหลดพร้อมกันสูงสุด 3 ไฟล์ แต่คงลำดับรูปตามที่เลือก (เดิมรอทีละรูป)
+      const results: (string | null)[] = new Array(files.length).fill(null);
+      let flushed = 0;
       let done = 0;
+
+      const flushReady = () => {
+        const ready: string[] = [];
+        while (flushed < files.length) {
+          const url = results[flushed];
+          if (!url) break;
+          ready.push(url);
+          flushed += 1;
+        }
+        if (ready.length > 0) {
+          setGalleryUrls((prev) => [...prev, ...ready]);
+        }
+      };
+
+      let cursor = 0;
       const worker = async () => {
         while (cursor < files.length) {
           const index = cursor++;
-          const url = await uploadWebPToR2(files[index]);
+          results[index] = await uploadWebPToR2(files[index]);
           done += 1;
-          setGalleryUrls((prev) => [...prev, url]);
+          flushReady();
           setGalleryProgress({ done, total: files.length });
         }
       };
+
       await Promise.all(
         Array.from({ length: Math.min(3, files.length) }, () => worker())
       );

@@ -7,7 +7,8 @@ import { processImageToWebP, processImageToThumbnail } from '@/lib/image-process
 
 interface BannerBulkUploaderProps {
   categories: BannerCategory[];
-  onCategoryCreated?: (cat: BannerCategory) => void;
+  /** เรียกหลังอัปโหลดสำเร็จ เพื่อให้ตัวเลขจำนวนรูปของหมวดหมู่อัปเดต */
+  onUploaded?: () => void;
 }
 
 interface UploadedResultItem {
@@ -78,6 +79,7 @@ async function readLongEdge(file: File): Promise<number | null> {
 
 export default function BannerBulkUploader({
   categories,
+  onUploaded,
 }: BannerBulkUploaderProps) {
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>(
     categories[0]?.id ? [categories[0].id] : []
@@ -126,7 +128,6 @@ export default function BannerBulkUploader({
     const uploadedBatch: UploadedResultItem[] = [];
     const warnings: string[] = [];
     let finished = 0;
-
     const trimmedCode = bannerCode.trim();
     const isNumericCode = /^\d+$/.test(trimmedCode);
     const startingNumber = isNumericCode ? parseInt(trimmedCode, 10) : null;
@@ -137,7 +138,7 @@ export default function BannerBulkUploader({
           ? String(startingNumber + index)
           : trimmedCode || null;
 
-      setProgressText(`กำลังประมวลผล ${finished + 1}/${files.length}...`);
+      setProgressText(`กำลังประมวลผล ${finished}/${files.length}...`);
 
       const longEdge = await readLongEdge(file);
       if (longEdge !== null && longEdge < 2048) {
@@ -235,7 +236,11 @@ export default function BannerBulkUploader({
       });
 
       finished += 1;
+      setProgressText(`กำลังประมวลผล ${finished}/${files.length}...`);
     };
+
+    // เก็บ error ต่อไฟล์: ไฟล์หนึ่งพังไม่ควรทำให้ผลลัพธ์ของไฟล์ที่สำเร็จแล้วหายไป
+    const errors: string[] = [];
 
     try {
       // อัปโหลดพร้อมกันสูงสุด 3 รูป (เดิมรอทีละรูป = 5 network op ต่อรูปติดกัน)
@@ -243,29 +248,36 @@ export default function BannerBulkUploader({
       const worker = async () => {
         while (cursor < files.length) {
           const index = cursor++;
-          await uploadOne(files[index], index);
+          try {
+            await uploadOne(files[index], index);
+          } catch (err) {
+            errors.push(
+              `${files[index].name}: ${
+                err instanceof Error ? err.message : 'อัปโหลดไม่สำเร็จ'
+              }`
+            );
+          }
         }
       };
 
       await Promise.all(
         Array.from({ length: Math.min(3, files.length) }, () => worker())
       );
-
-      setResults((prev) => [...uploadedBatch, ...prev]);
-      if (warnings.length > 0) setUploadWarnings(warnings);
-      await fetchNextBannerCode();
-    } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : 'เกิดข้อผิดพลาดระหว่างอัปโหลดรูปภาพ'
-      );
+    } finally {
+      // แสดงผลลัพธ์ที่สำเร็จทั้งหมดเสมอ ไม่ว่าบางไฟล์จะพัง
       if (uploadedBatch.length > 0) {
         setResults((prev) => [...uploadedBatch, ...prev]);
       }
       if (warnings.length > 0) setUploadWarnings(warnings);
-    } finally {
+      if (errors.length > 0) setUploadError(errors.join(' • '));
       setUploading(false);
       setProgressText('');
       e.target.value = '';
+    }
+
+    if (uploadedBatch.length > 0) {
+      onUploaded?.();
+      await fetchNextBannerCode();
     }
   };
 

@@ -3,7 +3,7 @@ import { revalidateTag } from 'next/cache';
 import { AccountStatus } from '@/types/database';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
 import { dbErrorResponse, serverErrorResponse } from '@/lib/api-error';
-import { deleteR2Objects } from '@/lib/r2';
+import { deleteR2Objects, thumbnailKeyFor } from '@/lib/r2';
 
 const VALID_STATUSES: AccountStatus[] = ['Available', 'Installment', 'SoldOut'];
 
@@ -123,11 +123,19 @@ export async function PATCH(
       for (const oldUrl of oldUrls) {
         if (!keepUrls.has(oldUrl)) {
           const key = extractR2KeyFromUrl(oldUrl);
-          if (key) orphanKeys.add(key);
+          if (key) {
+            orphanKeys.add(key);
+            const thumbKey = thumbnailKeyFor(key);
+            if (thumbKey) orphanKeys.add(thumbKey);
+          }
         }
       }
       if (orphanKeys.size > 0) {
-        await deleteR2Objects([...orphanKeys]);
+        try {
+          await deleteR2Objects([...orphanKeys]);
+        } catch {
+          // ไฟล์กำพร้าไม่ควรทำให้การบันทึกข้อมูลล้มเหลว
+        }
       }
     }
 
@@ -167,17 +175,29 @@ export async function DELETE(
     if (existing) {
       const keys = new Set<string>();
       const mainKey = extractR2KeyFromUrl(existing.main_image_url);
-      if (mainKey) keys.add(mainKey);
+      if (mainKey) {
+        keys.add(mainKey);
+        const thumbKey = thumbnailKeyFor(mainKey);
+        if (thumbKey) keys.add(thumbKey);
+      }
 
       if (Array.isArray(existing.gallery_urls)) {
         for (const url of existing.gallery_urls) {
           const k = extractR2KeyFromUrl(String(url));
-          if (k) keys.add(k);
+          if (k) {
+            keys.add(k);
+            const thumbKey = thumbnailKeyFor(k);
+            if (thumbKey) keys.add(thumbKey);
+          }
         }
       }
 
       if (keys.size > 0) {
-        await deleteR2Objects([...keys]);
+        try {
+          await deleteR2Objects([...keys]);
+        } catch {
+          // แถวถูกลบไปแล้ว — อย่าตอบ 500 จากปัญหา R2 ชั่วคราว
+        }
       }
     }
 

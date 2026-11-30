@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { revalidateTag } from 'next/cache';
 import { randomBytes } from 'node:crypto';
-import { deleteR2Objects } from '@/lib/r2';
+import { deleteR2Objects, thumbnailKeyFor } from '@/lib/r2';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
 import { dbErrorResponse } from '@/lib/api-error';
 
@@ -44,18 +44,27 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
 
   if (searchParams.get('meta') === 'next_code') {
-    // ป้ายที่ต้องการคือ "เลขถัดไป" สำหรับเติมช่องฟอร์ม — ใช้ count แบบ estimated
-    // (ไม่สแกนทั้งตาราง) เพราะผู้ใช้แก้เลขเองได้ก่อนบันทึก
-    const { count, error } = await supabase
+    // ใช้รหัสสูงสุดที่มีอยู่จริง ไม่ใช้ count (PostgREST estimate คลาดเคลื่อนหลัง insert
+    // ทำให้รหัสซ้ำได้) — รหัสเป็นตัวเลขล้วนหรือมี prefix ตัวอักษรแล้วตามด้วยตัวเลข
+    const { data: codeRows, error } = await supabase
       .from('banners')
-      .select('id', { count: 'estimated', head: true });
+      .select('code')
+      .order('code', { ascending: false })
+      .limit(200);
 
     if (error) {
       return dbErrorResponse('banners.next_code', error, 500);
     }
 
-    const total = count ?? 0;
-    return jsonNoStore({ total, nextCode: String(total + 1) });
+    let maxCode = 0;
+    for (const row of codeRows ?? []) {
+      const digits = String(row.code ?? '').match(/(\d+)\s*$/);
+      if (!digits) continue;
+      const value = Number.parseInt(digits[1], 10);
+      if (Number.isFinite(value) && value > maxCode) maxCode = value;
+    }
+
+    return jsonNoStore({ total: maxCode, nextCode: String(maxCode + 1) });
   }
 
   const categoryId = searchParams.get('categoryId');
@@ -515,7 +524,11 @@ export async function DELETE(req: NextRequest) {
 
   const keys = new Set<string>();
   const watermarkedKey = keyFromPublicUrl(banner?.watermarked_url);
-  if (watermarkedKey) keys.add(watermarkedKey);
+  if (watermarkedKey) {
+    keys.add(watermarkedKey);
+    const thumbKey = thumbnailKeyFor(watermarkedKey);
+    if (thumbKey) keys.add(thumbKey);
+  }
 
   for (const row of deliveryRows ?? []) {
     const key = String(row.original_r2_key ?? '').trim();
@@ -523,7 +536,12 @@ export async function DELETE(req: NextRequest) {
   }
 
   if (keys.size > 0) {
-    await deleteR2Objects([...keys]);
+    // แถวถูกลบไปแล้ว — ถ้า R2 ลบไม่สำเร็จไม่ควรตอบ 500 ให้ผู้ใช้กดซ้ำจนเจอ 404
+    try {
+      await deleteR2Objects([...keys]);
+    } catch {
+      // ปล่อยผ่าน: ไฟล์กำพร้าจะถูกเก็บกวาดด้วย lifecycle rule
+    }
   }
 
   revalidateTag('banners', { expire: 0 });
