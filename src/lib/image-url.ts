@@ -24,3 +24,15 @@ export function isOptimizableImageUrl(url: string | null | undefined): boolean {
     return false;
   }
 }
+
+/**
+ * แปลง URL ของรูปเต็มเป็น URL ของ thumbnail (480px) ที่อัปโหลดไว้ข้างกัน
+ * คืน null เมื่อรูปไม่ใช่ WebP ของเรา (เช่นรูปเก่าที่ไม่มี thumbnail)
+ * ผู้เรียกต้องมี fallback ไปรูปเต็มเมื่อไฟล์ thumb ไม่มีอยู่จริง
+ */
+export function toThumbnailUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  if (!/\.webp(\?.*)?$/i.test(url)) return null;
+  if (!isOptimizableImageUrl(url)) return null;
+  return url.replace(/\.webp(\?.*)?$/i, '_thumb.webp$1');
+}

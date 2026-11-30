@@ -4,6 +4,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -144,20 +145,79 @@ export async function createPresignedAttachmentDownloadUrl(
 }
 
 /**
+ * client ที่ใช้ซ้ำทั้งโปรเซส — สร้างใหม่ทุกไฟล์หมายถึง TLS handshake ใหม่ทุกครั้ง
+ * (เดิมลบ 10 ไฟล์ = 10 handshake)
+ */
+let cachedDefaultClient: { fingerprint: string; client: S3Client } | null = null;
+
+/**
+ * ตัวช่วยเรียก command บน client
+ * (type ของ `send` ในเวอร์ชัน SDK ที่ติดตั้งอยู่ resolve ไม่ตรง จึงผ่าน helper นี้จุดเดียว)
+ */
+type R2Sendable = { send(command: unknown): Promise<unknown> };
+
+async function sendCommand<T>(client: S3Client, command: unknown): Promise<T> {
+  return (client as unknown as R2Sendable).send(command) as Promise<T>;
+}
+
+function getDefaultClient(config: R2Config): S3Client {
+  const fingerprint = `${config.accountId}:${config.bucketName}:${config.accessKeyId}`;
+  if (cachedDefaultClient && cachedDefaultClient.fingerprint === fingerprint) {
+    return cachedDefaultClient.client;
+  }
+  const client = createR2Client(config);
+  cachedDefaultClient = { fingerprint, client };
+  return client;
+}
+
+/**
  * ลบไฟล์ออกจาก Cloudflare R2 (ใช้ตอนแอดมินลบไอดีหรือลบผลงาน)
  */
 export async function deleteR2Object(
   key: string,
   customConfig?: R2Config
 ): Promise<void> {
-  if (!key) return;
-  const config = customConfig ?? getR2ConfigFromEnv();
-  const client = createR2Client(config);
+  await deleteR2Objects([key], customConfig);
+}
 
-  await client.send(
-    new DeleteObjectCommand({
+/**
+ * ลบหลายไฟล์ในคำขอเดียว (S3 รับได้ถึง 1,000 key ต่อครั้ง)
+ */
+export async function deleteR2Objects(
+  keys: string[],
+  customConfig?: R2Config
+): Promise<void> {
+  const clean = Array.from(new Set(keys.map((k) => k.trim()).filter(Boolean)));
+  if (clean.length === 0) return;
+
+  const config = customConfig ?? getR2ConfigFromEnv();
+  const client = customConfig ? createR2Client(config) : getDefaultClient(config);
+
+  for (let i = 0; i < clean.length; i += 1000) {
+    const batch = clean.slice(i, i + 1000);
+    await sendCommand(client, new DeleteObjectsCommand({
       Bucket: config.bucketName,
-      Key: key,
-    })
-  );
+      Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+    }));
+  }
+}
+
+/**
+ * อ่านไฟล์จาก R2 เป็น Buffer (ใช้สำหรับประมวลผลรูปฝั่ง server เช่นไฟล์พร้อมโพสต์ FB)
+ */
+export async function getR2ObjectBuffer(
+  key: string,
+  customConfig?: R2Config
+): Promise<Buffer> {
+  if (!key) throw new Error('ไม่พบไฟล์ต้นฉบับ');
+  const config = customConfig ?? getR2ConfigFromEnv();
+  const client = customConfig ? createR2Client(config) : getDefaultClient(config);
+
+  const res = await sendCommand<{
+    Body?: { transformToByteArray(): Promise<Uint8Array> };
+  }>(client, new GetObjectCommand({ Bucket: config.bucketName, Key: key }));
+
+  if (!res.Body) throw new Error('ไม่พบไฟล์ต้นฉบับ');
+  const bytes = await res.Body.transformToByteArray();
+  return Buffer.from(bytes);
 }

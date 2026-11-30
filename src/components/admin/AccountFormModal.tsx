@@ -12,14 +12,14 @@ import {
   AccountStatus,
   InstallmentSettings,
 } from '@/types/database';
-import { processImageToWebP } from '@/lib/image-processor';
+import { processImageToWebP, processImageToThumbnail } from '@/lib/image-processor';
 import { getDefaultInstallmentMode } from '@/lib/installment';
 import ModalPortal from '@/components/ModalPortal';
 
 interface AccountFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (account: AccountPublic | null) => void;
   editingAccount: AccountPublic | null;
   defaultSettings: InstallmentSettings;
 }
@@ -126,34 +126,70 @@ function parseBindingTags(tags: string[], fallbackPrice: number) {
 
 async function uploadWebPToR2(file: File): Promise<string> {
   const webpBlob = await processImageToWebP(file, { quality: 0.9, maxWidth: 1800 });
+  // thumbnail เล็กสำหรับแสดงในหลังบ้าน (ลดขนาดที่โหลดจาก ~500 KB เหลือ ~40 KB)
+  const thumbBlob = await processImageToThumbnail(webpBlob, 480, 0.75).catch(
+    () => null
+  );
+
+  const base = file.name.replace(/\.[^.]+$/, '');
+  const payloadFiles: {
+    folder: string;
+    filename: string;
+    contentType: string;
+    size: number;
+    suffix: string;
+  }[] = [
+    {
+      folder: 'accounts',
+      filename: `${base}.webp`,
+      contentType: 'image/webp',
+      size: webpBlob.size,
+      suffix: '',
+    },
+  ];
+
+  if (thumbBlob) {
+    payloadFiles.push({
+      folder: 'accounts',
+      filename: `${base}_thumb.webp`,
+      contentType: 'image/webp',
+      size: thumbBlob.size,
+      suffix: '_thumb',
+    });
+  }
 
   const presignRes = await fetch('/api/admin/upload/presign', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      folder: 'accounts',
-      filename: `${file.name.replace(/\.[^.]+$/, '')}.webp`,
-      contentType: 'image/webp',
-      size: webpBlob.size,
-    }),
+    body: JSON.stringify({ files: payloadFiles }),
   });
 
   const presignData = await presignRes.json().catch(() => ({}));
-  if (!presignRes.ok || !presignData.uploadUrl) {
+  const uploads: { uploadUrl: string; publicUrl: string }[] =
+    presignData.uploads ?? [];
+
+  if (!presignRes.ok || uploads.length === 0) {
     throw new Error(presignData.error ?? `ขอสิทธิ์อัปโหลดไม่สำเร็จ (${presignRes.status})`);
   }
 
-  const uploadRes = await fetch(presignData.uploadUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'image/webp' },
-    body: webpBlob,
-  });
+  const bodies = [webpBlob, thumbBlob];
 
-  if (!uploadRes.ok) {
-    throw new Error(`อัปโหลดไฟล์ขึ้น Cloudflare R2 ไม่สำเร็จ (${uploadRes.status})`);
-  }
+  await Promise.all(
+    uploads.map(async (upload, idx) => {
+      const body = bodies[idx];
+      if (!body) return;
+      const res = await fetch(upload.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/webp' },
+        body,
+      });
+      if (!res.ok) {
+        throw new Error(`อัปโหลดไฟล์ขึ้น Cloudflare R2 ไม่สำเร็จ (${res.status})`);
+      }
+    })
+  );
 
-  return presignData.publicUrl;
+  return uploads[0].publicUrl;
 }
 
 export default function AccountFormModal({
@@ -330,11 +366,21 @@ export default function AccountFormModal({
     setError(null);
 
     try {
-      for (let i = 0; i < files.length; i++) {
-        const url = await uploadWebPToR2(files[i]);
-        setGalleryUrls((prev) => [...prev, url]);
-        setGalleryProgress({ done: i + 1, total: files.length });
-      }
+      // อัปโหลดพร้อมกันสูงสุด 3 ไฟล์ — ไม่ต้องรอทีละรูปจนครบ 10 รูป
+      let cursor = 0;
+      let done = 0;
+      const worker = async () => {
+        while (cursor < files.length) {
+          const index = cursor++;
+          const url = await uploadWebPToR2(files[index]);
+          done += 1;
+          setGalleryUrls((prev) => [...prev, url]);
+          setGalleryProgress({ done, total: files.length });
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(3, files.length) }, () => worker())
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'อัปโหลดรูปเพิ่มเติมไม่สำเร็จ');
     } finally {
@@ -417,7 +463,7 @@ export default function AccountFormModal({
       });
 
       const rawText = await res.text();
-      let data: { error?: string } = {};
+      let data: { error?: string; account?: AccountPublic } = {};
       try {
         data = JSON.parse(rawText);
       } catch {
@@ -428,7 +474,27 @@ export default function AccountFormModal({
         throw new Error(data.error ?? 'บันทึกข้อมูลไม่สำเร็จ');
       }
 
-      onSaved();
+      const savedFromForm = {
+        code: code.trim(),
+        status,
+        price: Number(price) || 0,
+        min_down_weekly: Math.max(0, Number(minDownWeekly) || 0),
+        min_down_monthly: Math.max(0, Number(minDownMonthly) || 0),
+        interest_free_weeks: Math.max(0, Number(interestFreeWeeks) || 0),
+        interest_free_months: Math.max(0, Number(interestFreeMonths) || 0),
+        tags,
+        description,
+        main_image_url: mainImageUrl,
+        gallery_urls: galleryUrls,
+      };
+
+      const savedAccount: AccountPublic | null = data.account
+        ? data.account
+        : editingAccount
+          ? { ...editingAccount, ...savedFromForm }
+          : null;
+
+      onSaved(savedAccount);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'เกิดข้อผิดพลาด');

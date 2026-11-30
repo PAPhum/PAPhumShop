@@ -21,8 +21,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 **paphumshop** คือเว็บร้านขายไอดีเกม + หน้ารับงานออกแบบ (PAPhum Shop & Studio) ประกอบด้วย
 
 - หน้าร้านสาธารณะ: `/` (landing), `/store` (แคตตาล็อกไอดี), `/id/[code]` (รายละเอียด + เครื่องคำนวณผ่อน), `/banners` (ผลงาน), `/banners/[slug]`, `/deliver/[token]` (ลิงก์ส่งงานส่วนตัว)
-- หลังบ้าน: `/admin` (owner/staff) — จัดการไอดี, หมวดผลงาน, แบนเนอร์, PIN
-- Route Handlers: `src/app/api/admin/**` (accounts, banners, banner-categories, pin, upload/presign) และ `src/app/api/deliver/[token]/download`
+- หลังบ้าน: `/admin` (owner/staff) — จัดการไอดี, หมวดผลงาน, แบนเนอร์
+- Route Handlers: `src/app/api/admin/**` (accounts, banners, banner-categories, settings, visitor-logs, upload/presign), `src/app/api/admin/banners/[id]/fb-export` และ `src/app/api/deliver/[token]/download`
 
 **Stack**
 
@@ -34,7 +34,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 | Icons | `lucide-react` เท่านั้น |
 | Database/Auth | Supabase (Postgres + RLS + Auth) ผ่าน `@supabase/ssr` |
 | Storage | Cloudflare R2 (`@aws-sdk/client-s3` + presigned URL) |
-| Sync | Google Sheets ผ่าน Apps Script webhook (`GOOGLE_SHEETS_WEBHOOK_URL`) |
+| Sync | — (Google Sheets sync ถูกถอดออกแล้ว ไม่มีโค้ดใน `src/`) |
 | Crypto | AES-256-GCM (`src/lib/crypto.ts`), TOTP (`src/lib/totp.ts`) |
 | Test | Vitest 5 (`tests/lib/*.test.ts`) |
 
@@ -111,7 +111,7 @@ docs/               # เอกสาร 00–06 (ต้องอ่านก่
 |---|---|
 | `/store`, `/id/[code]`, เครื่องคำนวณผ่อน, `accounts` | `docs/01-feature-store-and-installment.md` |
 | `/banners`, banner categories, `/deliver`, R2 upload/download | `docs/02-feature-banners-and-delivery.md` |
-| `/admin`, PIN, role, Google Sheets sync | `docs/03-feature-admin-and-sync.md` |
+| `/admin`, role, สิทธิ์ | `docs/03-feature-admin-and-sync.md` |
 | Auth guard, RLS, secret, อัปโหลด | `docs/04-security-audit.md` |
 | SQL, migration, RLS, index, schema | `docs/05-database-normalize-and-optimize.md` |
 | ฟีเจอร์ใหม่, แผนงาน, ลำดับความสำคัญ | `docs/06-roadmap-and-new-features.md` |
@@ -145,7 +145,7 @@ docs/               # เอกสาร 00–06 (ต้องอ่านก่
 - สั้น กระชับ เป็นธรรมชาติแบบร้านขายไอดีเกมจริง เช่น "พร้อมขาย", "ติดผ่อน", "ขายแล้ว", "ดาวน์เริ่ม 1,000"
 - ห้ามคำบรรยายยืดยาว ห้ามประโยคการตลาดเกินจำเป็น ห้าม paraphrase ข้อมูลซ้ำในหน้าเดียว
 - ศัพท์คงที่: `ไอดี`, `ราคา`, `ดาวน์`, `ผ่อนรายสัปดาห์`, `ผ่อนรายเดือน`, `รับประกัน`, `ส่งงาน`
-- ภาษาไทยเป็นหลัก ไม่ผสมอังกฤษโดยไม่จำเป็น (ศัพท์เทคนิค เช่น PIN, WebP ใช้ได้)
+- ภาษาไทยเป็นหลัก ไม่ผสมอังกฤษโดยไม่จำเป็น (ศัพท์เทคนิค เช่น WebP, JWT ใช้ได้)
 
 **รูปแบบ**
 
@@ -165,40 +165,36 @@ docs/               # เอกสาร 00–06 (ต้องอ่านก่
 - env ที่ขึ้นต้น `NEXT_PUBLIC_` เท่านั้นที่ส่งไป client ได้ (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_R2_PUBLIC_URL`)
 - ห้าม `console.log` ค่า secret, plaintext password, ciphertext หรือ token — โปรเจกต์นี้ตั้งใจไม่มี `console.*` ใน `src/`
 
-**API หลังบ้าน `src/app/api/admin/**` ต้องตรวจ 3 ชั้นตามสิทธิ์**
+**API หลังบ้าน `src/app/api/admin/**` ต้องตรวจ 2 ชั้น**
 
-1. **Session** — `supabase.auth.getUser()` ต้องได้ user (401 ถ้าไม่มี)
-2. **Role** — query `admin_roles` ตาม `user_id`; ต้องมีแถวจึงเป็นแอดมิน; งานที่แตะ secret/ต้นทุน/ลบข้อมูลต้องเป็น `role = 'owner'` (403)
-3. **PIN** — route ที่อ่าน/เขียนข้อมูลลับต้องเช็ก cookie `paphum_admin_pin_ok` ว่ามีค่าเท่ากับ `user.id`
+1. **Session** — `supabase.auth.getClaims()` (ตรวจ JWT ในเครื่อง, fallback ไป `getUser()` ถ้าโปรเจกต์ยังใช้ symmetric key) ต้องได้ user (401 ถ้าไม่มี)
+2. **Role** — query `admin_roles` ตาม `user_id` (แคช 60 วินาทีใน `src/lib/auth/guard.ts`); ต้องมีแถวจึงเป็นแอดมิน; งานที่แตะ secret/ต้นทุน/ลบข้อมูลต้องเป็น `role = 'owner'` (403)
+
+> **PIN ถูกถอดออกจากระบบแล้ว** — migration `007_remove_pin_and_secrets.sql` ลบ `admin_security` / `pin_attempts` และไม่มี route `api/admin/pin` ในโค้ดปัจจุบัน ห้ามสร้างกลับมาเองโดยไม่มีคำสั่ง
 
 ```ts
-// ลำดับที่ถูกต้อง — ห้ามสลับ ห้ามข้าม
-const { data: { user } } = await supabase.auth.getUser();
-if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-const { data: role } = await supabase.from('admin_roles').select('role').eq('user_id', user.id).maybeSingle();
-if (!role) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-if (ownerOnly && role.role !== 'owner') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-if (needsPin && (await cookies()).get('paphum_admin_pin_ok')?.value !== user.id)
-  return NextResponse.json({ error: 'ต้องปลดล็อก PIN' }, { status: 403 });
+// ทางเดียวที่ควรใช้ — เรียก helper กลาง ห้ามเขียนเองใน route
+const auth = await requireAdmin({ ownerOnly: true });
+if (!auth.ok) return auth.response;
+
+const { supabase, user, role } = auth.ctx;
 ```
 
-- **ห้ามลอก pattern ที่ยังไม่มีการตรวจ role/PIN** — ปัจจุบัน `api/admin/banners`, `banner-categories`, `upload/presign` ตรวจแค่ session (ช่องโหว่ H-5 ใน `docs/04`) ถ้าแก้ route เหล่านี้ **ต้องเพิ่ม role + PIN** ไม่ใช่ทำตามของเดิม
-- `requireOwner` / `isPinUnlocked` มีอยู่แล้วใน `src/app/api/admin/accounts/route.ts` — ควรย้ายเป็น helper กลาง `src/lib/auth/guard.ts` แล้วใช้ร่วมกัน (ห้าม copy ซ้ำหลายไฟล์)
-- response ที่มีข้อมูลลับหรือข้อมูลหลังบ้าน (เช่น `GET /api/admin/accounts/[id]`) **ต้องมี `Cache-Control: no-store`** ทุกครั้ง
-- ห้ามคืน `cost`, `*_enc`, `private_notes` หรือ ciphertext ให้ client ที่ไม่ผ่าน owner + PIN
-- PIN เก็บเป็น hash + salt (scrypt) — ห้ามเก็บ plaintext และห้ามเทียบด้วย `===` (ใช้ `timingSafeEqual`)
+- **ห้ามลอก pattern ที่ยังไม่มีการตรวจ role** — ถ้าแก้ `api/admin/banners`, `banner-categories`, `upload/presign` ต้องแน่ใจว่ายังเรียก `requireAdmin()` ครบ ไม่ใช่ตรวจแค่ session
+- ห้ามคัดลอก logic ตรวจสิทธิ์ซ้ำในไฟล์อื่น — ใช้ `requireAdmin` จาก `src/lib/auth/guard.ts` ที่เดียว
+- response ที่มีข้อมูลลับหรือข้อมูลหลังบ้าน (เช่น `GET /api/admin/accounts/[id]`) **ต้องมี `Cache-Control: no-store`** ทุกครั้ง (มี helper `jsonNoStore`)
+- ห้ามคืน `cost`, `*_enc`, `private_notes` หรือ ciphertext ให้ client ที่ไม่ผ่าน owner
 
 **รูปภาพ**
 
 - แปลงเป็น **WebP ฝั่ง client** ด้วย `processImageToWebP` (`src/lib/image-processor.ts`) ก่อนอัปโหลดเสมอ — quality 0.88, maxWidth 1600
 - อัปโหลดผ่าน **Presigned URL ของ R2** (`src/app/api/admin/upload/presign/route.ts` → PUT ตรงไป R2) — ห้ามส่งไฟล์ binary ผ่าน Next route handler
-- ฝั่ง presign ต้องตรวจ: session + role + PIN, `contentType` ต้องเป็น `image/webp` (หรือ image ที่อนุญาต), จำกัดขนาด, และ sanitize `folder`/extension
+- ฝั่ง presign ต้องตรวจ: session + role, `contentType` ต้องเป็น `image/webp` (หรือ image ที่อนุญาต), จำกัดขนาด, sanitize `folder`/extension และ `suffix` (ใช้ได้เฉพาะ `_ชื่อ` สั้น ๆ)
 - URL รูปที่บันทึกลง DB ต้องเป็น host ของ `R2_PUBLIC_URL` และเป็น `https:` เท่านั้น
 
 **ข้อมูลลับของไอดี**
 
-- เก็บด้วย `encryptSecret()` (AES-256-GCM, IV 12 bytes สุ่มใหม่ทุกครั้ง) — ห้ามเขียน plaintext ลง DB, Sheets, log หรือ URL
-- Google Sheets sync ต้องไม่ส่งรหัสผ่าน/seed และต้องแนบ `GOOGLE_SHEETS_WEBHOOK_SECRET`
+- เก็บด้วย `encryptSecret()` (AES-256-GCM, IV 12 bytes สุ่มใหม่ทุกครั้ง) — ห้ามเขียน plaintext ลง DB, log หรือ URL
 - `deliveries.token` ต้องสุ่มด้วย `crypto.randomBytes` (128 บิตขึ้นไป) — ห้ามใช้ `Math.random()` หรือ code ที่เดาได้
 
 ---
@@ -229,9 +225,7 @@ npx vitest run        # ถ้าแก้ src/lib/crypto|r2|installment หร�
 - [ ] `npm run build` ผ่าน
 - [ ] ไม่มี lint error ใหม่ในไฟล์ที่แก้
 - [ ] ไม่มี secret หลุดไป client / log / response
-- [ ] admin route ที่แก้มีการตรวจ session + role + PIN ครบ
+- [ ] admin route ที่แก้มีการตรวจ session + role ครบ
 - [ ] ไม่มี Emoji ในโค้ดหรือข้อความ UI, ไอคอนมาจาก `lucide-react`
 - [ ] สถานะไอดีเป็น PascalCase และไม่แตะ/สร้างตารางหรือ view ซ้ำ
 - [ ] เอกสารใน `docs/` ที่เกี่ยวข้องถูกอัปเดตให้ตรงกับสิ่งที่แก้
-
-3. **PIN** — route ที่อ่าน/เขียนข้อมูลลับต้องส่ง `{ pin: true }` ให้ `requireAdmin({ ownerOnly: true, pin: true })` ซึ่งตรวจคุกกี้ `paphum_admin_pin_ok` ด้วย HMAC-SHA256 (`verifyPinToken`) ร่วมกับ `pinVersionFromSalt(pin_salt)` (ห้ามเทียบ cookie กับ `user.id` ตรง ๆ)

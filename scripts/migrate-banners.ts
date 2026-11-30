@@ -149,7 +149,9 @@ async function main() {
     const arrayBuf = await res.arrayBuffer();
     const contentType = res.headers.get('content-type') || 'image/webp';
 
-    await r2.send(
+    await (
+      r2 as unknown as { send(command: unknown): Promise<unknown> }
+    ).send(
       new PutObjectCommand({
         Bucket: r2Bucket,
         Key: r2Key,

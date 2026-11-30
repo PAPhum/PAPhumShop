@@ -1,6 +1,53 @@
 import { NextRequest } from 'next/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
 import { dbErrorResponse, serverErrorResponse } from '@/lib/api-error';
+
+interface VisitorStats {
+  today: number;
+  last7Days: number;
+  total30Days: number;
+}
+
+/**
+ * สถิติ 3 ตัวเดิมคำนวณใหม่ทุกครั้งที่เปลี่ยนหน้า (3 count: exact ต่อการคลิก 1 ครั้ง)
+ * ตอนนี้จำไว้ 60 วินาที — ตัวเลขช้าได้ไม่เกิน 1 นาที
+ */
+const STATS_TTL_MS = 60_000;
+let statsCache: { at: number; data: VisitorStats } | null = null;
+
+async function getVisitorStats(
+  supabase: SupabaseClient,
+  startOfTodayBangkok: string,
+  sevenDaysAgo: string
+): Promise<VisitorStats> {
+  if (statsCache && Date.now() - statsCache.at < STATS_TTL_MS) {
+    return statsCache.data;
+  }
+
+  const [todayRes, weekRes, totalRes] = await Promise.all([
+    supabase
+      .from('visitor_logs')
+      .select('id', { count: 'estimated', head: true })
+      .gte('visited_at', startOfTodayBangkok),
+    supabase
+      .from('visitor_logs')
+      .select('id', { count: 'estimated', head: true })
+      .gte('visited_at', sevenDaysAgo),
+    supabase
+      .from('visitor_logs')
+      .select('id', { count: 'estimated', head: true }),
+  ]);
+
+  const data: VisitorStats = {
+    today: todayRes.count ?? 0,
+    last7Days: weekRes.count ?? 0,
+    total30Days: totalRes.count ?? 0,
+  };
+
+  statsCache = { at: Date.now(), data };
+  return data;
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -12,7 +59,6 @@ export async function GET(req: NextRequest) {
     const page = Math.max(1, Number(searchParams.get('page')) || 1);
     const pageSize = 25;
     const query = (searchParams.get('q') ?? '').trim();
-
     // คำนวณเวลาเริ่มวันของไทย (UTC+7)
     const now = new Date();
     const bangkokNow = new Date(now.getTime() + 7 * 60 * 60 * 1000);
@@ -32,7 +78,7 @@ export async function GET(req: NextRequest) {
 
     let listQuery = supabase
       .from('visitor_logs')
-      .select('*', { count: 'exact' })
+      .select('*', { count: 'estimated' })
       .order('visited_at', { ascending: false });
 
     if (query) {
@@ -47,31 +93,15 @@ export async function GET(req: NextRequest) {
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
 
-    const [todayRes, weekRes, totalRes, listRes] = await Promise.all([
-      supabase
-        .from('visitor_logs')
-        .select('id', { count: 'exact', head: true })
-        .gte('visited_at', startOfTodayBangkok),
-      supabase
-        .from('visitor_logs')
-        .select('id', { count: 'exact', head: true })
-        .gte('visited_at', sevenDaysAgo),
-      supabase
-        .from('visitor_logs')
-        .select('id', { count: 'exact', head: true }),
-      listQuery.range(from, to),
-    ]);
+    const stats = await getVisitorStats(supabase, startOfTodayBangkok, sevenDaysAgo);
+    const listRes = await listQuery.range(from, to);
 
     if (listRes.error) {
       return dbErrorResponse('visitor_logs.list', listRes.error, 500);
     }
 
     return jsonNoStore({
-      stats: {
-        today: todayRes.count ?? 0,
-        last7Days: weekRes.count ?? 0,
-        total30Days: totalRes.count ?? 0,
-      },
+      stats,
       logs: listRes.data ?? [],
       totalFiltered: listRes.count ?? 0,
       page,

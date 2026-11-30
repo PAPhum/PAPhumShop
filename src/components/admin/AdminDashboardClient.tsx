@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import {
   Plus,
   Search,
@@ -20,22 +21,27 @@ import {
   AccountPublic,
   AccountStatus,
   AdminRole,
-  BannerCategory,
   InstallmentSettings,
 } from '@/types/database';
 import { resolveInstallmentRates } from '@/lib/installment-config';
 import { getDefaultInstallmentMode } from '@/lib/installment';
+import { toThumbnailUrl } from '@/lib/image-url';
 import AccountFormModal from './AccountFormModal';
-import BannerCategoryManager from './BannerCategoryManager';
+import type { CategoryAdminRow } from './BannerCategoryManager';
 import BannerBulkUploader from './BannerBulkUploader';
-import ScheduleGeneratorModal from './ScheduleGeneratorModal';
-import VisitorLogsPanel from './VisitorLogsPanel';
+
+// แท็บที่ไม่ใช่ค่าเริ่มต้นโหลดเมื่อเปิดใช้ — ลด JS ต่อแรกของ /admin
+const BannerCategoryManager = dynamic(() => import('./BannerCategoryManager'));
+const LazyScheduleGeneratorModal = dynamic(
+  () => import('./ScheduleGeneratorModal')
+);
+const LazyVisitorLogsPanel = dynamic(() => import('./VisitorLogsPanel'));
 
 interface AdminDashboardClientProps {
   username: string;
   role: AdminRole;
   initialAccounts: AccountPublic[];
-  initialCategories: BannerCategory[];
+  initialCategories: CategoryAdminRow[];
   initialSettings: InstallmentSettings;
 }
 
@@ -78,7 +84,7 @@ export default function AdminDashboardClient({
   );
   const [accounts, setAccounts] = useState<AccountPublic[]>(initialAccounts);
   const [categories, setCategories] =
-    useState<BannerCategory[]>(initialCategories);
+    useState<CategoryAdminRow[]>(initialCategories);
   const [settings, setSettings] =
     useState<InstallmentSettings>(initialSettings);
 
@@ -454,8 +460,18 @@ export default function AdminDashboardClient({
                       {acc.main_image_url ? (
                         <div className="aspect-video overflow-hidden rounded-xl border border-white/[0.07] bg-[#0D0F14]">
                           <img
-                            src={acc.main_image_url}
+                            src={
+                              toThumbnailUrl(acc.main_image_url) ??
+                              acc.main_image_url
+                            }
                             alt={acc.code}
+                            loading="lazy"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (img.dataset.fallbackApplied === '1') return;
+                              img.dataset.fallbackApplied = '1';
+                              img.src = acc.main_image_url ?? '';
+                            }}
                             className="h-full w-full object-cover object-top"
                           />
                         </div>
@@ -531,13 +547,17 @@ export default function AdminDashboardClient({
       {activeTab === 'banners' && (
         <div className="space-y-6">
           <BannerCategoryManager
+            initialCategories={categories}
             onCategoriesUpdated={(updated) => setCategories(updated)}
           />
 
           <BannerBulkUploader
             categories={categories}
             onCategoryCreated={(newCat) =>
-              setCategories((prev) => [...prev, newCat])
+              setCategories((prev) => [
+                ...prev,
+                { ...newCat, total_count: 0, pinned_count: 0 },
+              ])
             }
           />
         </div>
@@ -619,7 +639,7 @@ export default function AdminDashboardClient({
       )}
 
       {/* แท็บที่ 4: สถิติและ Log ผู้เข้าชม */}
-      {isOwner && activeTab === 'logs' && <VisitorLogsPanel />}
+      {isOwner && activeTab === 'logs' && <LazyVisitorLogsPanel />}
 
       {/* Modal เพิ่ม / แก้ไขข้อมูลไอดี */}
       {formModalOpen && (
@@ -631,17 +651,24 @@ export default function AdminDashboardClient({
             setFormModalOpen(false);
             setEditingAccount(null);
           }}
-          onSaved={() => {
+          onSaved={(saved) => {
             setFormModalOpen(false);
             setEditingAccount(null);
-            router.refresh();
+            if (!saved) return;
+            setAccounts((prev) => {
+              const idx = prev.findIndex((a) => a.id === saved.id);
+              if (idx === -1) return [saved, ...prev];
+              const next = [...prev];
+              next[idx] = saved;
+              return next;
+            });
           }}
         />
       )}
 
       {/* Modal สร้างตารางผ่อน */}
       {scheduleAccount && (
-        <ScheduleGeneratorModal
+        <LazyScheduleGeneratorModal
           isOpen={true}
           initialCode={scheduleAccount.code}
           initialPrice={scheduleAccount.price}

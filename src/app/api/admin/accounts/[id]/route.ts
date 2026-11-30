@@ -3,7 +3,7 @@ import { revalidateTag } from 'next/cache';
 import { AccountStatus } from '@/types/database';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
 import { dbErrorResponse, serverErrorResponse } from '@/lib/api-error';
-import { deleteR2Object } from '@/lib/r2';
+import { deleteR2Objects } from '@/lib/r2';
 
 const VALID_STATUSES: AccountStatus[] = ['Available', 'Installment', 'SoldOut'];
 
@@ -127,7 +127,7 @@ export async function PATCH(
         }
       }
       if (orphanKeys.size > 0) {
-        await Promise.allSettled([...orphanKeys].map((k) => deleteR2Object(k)));
+        await deleteR2Objects([...orphanKeys]);
       }
     }
 
@@ -177,7 +177,7 @@ export async function DELETE(
       }
 
       if (keys.size > 0) {
-        await Promise.allSettled([...keys].map((k) => deleteR2Object(k)));
+        await deleteR2Objects([...keys]);
       }
     }
 

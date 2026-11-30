@@ -2,6 +2,10 @@ import { NextRequest } from 'next/server';
 import { revalidateTag } from 'next/cache';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
 import { dbErrorResponse } from '@/lib/api-error';
+import {
+  getBannerCountsByCategory,
+  withCategoryCounts,
+} from '@/lib/banner-counts';
 
 function makeSlug(name: string): string {
   const base = name
@@ -28,29 +32,13 @@ export async function GET() {
     return dbErrorResponse('banner_categories.list', error, 500);
   }
 
-  const enriched = await Promise.all(
-    (categories ?? []).map(async (cat) => {
-      const [totalRes, pinnedRes] = await Promise.all([
-        supabase
-          .from('banners')
-          .select('id', { count: 'exact', head: true })
-          .contains('category_ids', [cat.id]),
-        supabase
-          .from('banners')
-          .select('id', { count: 'exact', head: true })
-          .contains('category_ids', [cat.id])
-          .contains('pinned_category_ids', [cat.id]),
-      ]);
-
-      return {
-        ...cat,
-        total_count: totalRes.count ?? 0,
-        pinned_count: pinnedRes.count ?? 0,
-      };
-    })
+  const list = categories ?? [];
+  const counts = await getBannerCountsByCategory(
+    supabase,
+    list.map((cat) => cat.id)
   );
 
-  return jsonNoStore({ categories: enriched });
+  return jsonNoStore({ categories: withCategoryCounts(list, counts) });
 }
 
 export async function POST(req: NextRequest) {

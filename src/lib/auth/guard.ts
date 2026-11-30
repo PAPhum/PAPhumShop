@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import type { User } from '@supabase/supabase-js';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import type { AdminRole } from '@/types/database';
 
@@ -19,9 +18,14 @@ export function jsonNoStore(
 
 type ServerSupabase = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
+export interface AdminUser {
+  id: string;
+  email?: string | null;
+}
+
 export interface AdminContext {
   supabase: ServerSupabase;
-  user: User;
+  user: AdminUser;
   role: AdminRole;
 }
 
@@ -29,13 +33,49 @@ export type AdminGuardResult =
   | { ok: true; ctx: AdminContext }
   | { ok: false; response: NextResponse };
 
+/** อายุ cache ของ role — ถอดสิทธิ์แล้วมีผลช้าสุด 60 วินาที (หลังบ้านมีผู้ใช้ 3 คน) */
+const ROLE_CACHE_TTL_MS = 60_000;
+const roleCache = new Map<string, { role: AdminRole; expiresAt: number }>();
+
+function readCachedRole(userId: string): AdminRole | null {
+  const hit = roleCache.get(userId);
+  if (!hit) return null;
+  if (hit.expiresAt <= Date.now()) {
+    roleCache.delete(userId);
+    return null;
+  }
+  return hit.role;
+}
+
+/**
+ * หา user id โดยไม่ต้องยิง network ถ้าโปรเจกต์ใช้ asymmetric JWT key
+ * (getClaims ตรวจลายเซ็นด้วย JWKS ที่ cache ไว้) — ถ้าใช้ไม่ได้ให้ fallback ไป getUser()
+ * ซึ่งเป็น network call ไป Supabase Auth เหมือนเดิม
+ */
+async function resolveUser(supabase: ServerSupabase): Promise<AdminUser | null> {
+  try {
+    const { data, error } = await supabase.auth.getClaims();
+    const sub = data?.claims?.sub;
+    if (!error && typeof sub === 'string' && sub) {
+      return { id: sub, email: (data?.claims?.email as string | undefined) ?? null };
+    }
+  } catch {
+    // getClaims ใช้ไม่ได้ (เช่นโปรเจกต์ยังใช้ symmetric secret) → fallback ด้านล่าง
+  }
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) return null;
+  return { id: user.id, email: user.email ?? null };
+}
+
 export async function requireAdmin(options?: {
   ownerOnly?: boolean;
 }): Promise<AdminGuardResult> {
   const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await resolveUser(supabase);
 
   if (!user) {
     return {
@@ -44,43 +84,58 @@ export async function requireAdmin(options?: {
     };
   }
 
-  const { data: roleRow, error: roleError } = await supabase
-    .from('admin_roles')
-    .select('role')
-    .eq('user_id', user.id)
-    .maybeSingle();
+  const cachedRole = readCachedRole(user.id);
 
-  if (roleError) {
-    return {
-      ok: false,
-      response: jsonNoStore(
-        { error: 'ตรวจสอบสิทธิ์ไม่สำเร็จ' },
-        { status: 500 }
-      ),
-    };
+  let role: AdminRole;
+
+  if (cachedRole) {
+    role = cachedRole;
+  } else {
+    const { data: roleRow, error: roleError } = await supabase
+      .from('admin_roles')
+      .select('role')
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (roleError) {
+      return {
+        ok: false,
+        response: jsonNoStore(
+          { error: 'ตรวจสอบสิทธิ์ไม่สำเร็จ' },
+          { status: 500 }
+        ),
+      };
+    }
+
+    if (!roleRow) {
+      return {
+        ok: false,
+        response: jsonNoStore(
+          { error: 'ไม่มีสิทธิ์เข้าถึงหลังบ้าน' },
+          { status: 403 }
+        ),
+      };
+    }
+
+    role = roleRow.role === 'owner' ? 'owner' : 'staff';
+    roleCache.set(user.id, { role, expiresAt: Date.now() + ROLE_CACHE_TTL_MS });
   }
-
-  if (!roleRow) {
-    return {
-      ok: false,
-      response: jsonNoStore(
-        { error: 'ไม่มีสิทธิ์เข้าถึงหลังบ้าน' },
-        { status: 403 }
-      ),
-    };
-  }
-
-  const role: AdminRole = roleRow.role === 'owner' ? 'owner' : 'staff';
 
   if (options?.ownerOnly && role !== 'owner') {
     return {
       ok: false,
-      response: jsonNoStore(
-        { error: 'เฉพาะ Owner เท่านั้น' },
-        { status: 403 }
-      ),
+      response: jsonNoStore({ error: 'เฉพาะ Owner เท่านั้น' }, { status: 403 }),
     };
   }
 
   return { ok: true, ctx: { supabase, user, role } };
+}
+
+/** ล้าง cache สิทธิ์ — ใช้เมื่อ role ถูกเปลี่ยนระหว่าง session */
+export function clearAdminRoleCache(userId?: string): void {
+  if (userId) {
+    roleCache.delete(userId);
+    return;
+  }
+  roleCache.clear();
 }

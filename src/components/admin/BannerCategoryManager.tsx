@@ -22,18 +22,48 @@ import {
   EyeOff,
   ChevronDown,
   ChevronUp,
+  Download,
 } from 'lucide-react';
 import { BannerCategory, BannerItem } from '@/types/database';
 import { processImageToWebP } from '@/lib/image-processor';
+import { toThumbnailUrl } from '@/lib/image-url';
 import ModalPortal from '@/components/ModalPortal';
 
-interface CategoryAdminRow extends BannerCategory {
+export interface CategoryAdminRow extends BannerCategory {
   total_count: number;
   pinned_count: number;
 }
 
 interface BannerCategoryManagerProps {
-  onCategoriesUpdated: (categories: BannerCategory[]) => void;
+  initialCategories: CategoryAdminRow[];
+  onCategoriesUpdated: (categories: CategoryAdminRow[]) => void;
+}
+
+/** ใช้ thumbnail ถ้ามี — ถ้าไฟล์ thumb ไม่มี (รูปเก่า) ให้ถอยไปใช้รูปเต็ม */
+function thumbSrc(url: string | null | undefined, fallback: string): string {
+  return toThumbnailUrl(url) ?? fallback;
+}
+
+function handleImageError(
+  e: React.SyntheticEvent<HTMLImageElement>,
+  fallback: string
+) {
+  const img = e.currentTarget;
+  if (img.dataset.fallbackApplied === '1') return;
+  img.dataset.fallbackApplied = '1';
+  img.src = fallback;
+}
+
+/** เรียงแบบเดียวกับที่ API ทำ (ปักหมุดก่อน → pin_order → ใหม่สุดก่อน) */
+function sortCategoryBanners(list: BannerItem[]): BannerItem[] {
+  return [...list].sort((a, b) => {
+    if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+    if (a.is_pinned && b.is_pinned) {
+      const diff = (a.pin_order ?? 0) - (b.pin_order ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return String(b.created_at ?? '').localeCompare(String(a.created_at ?? ''));
+  });
 }
 
 async function uploadLogoWebP(file: File): Promise<string> {
@@ -63,11 +93,12 @@ async function uploadLogoWebP(file: File): Promise<string> {
 }
 
 export default function BannerCategoryManager({
+  initialCategories,
   onCategoriesUpdated,
 }: BannerCategoryManagerProps) {
   const [expanded, setExpanded] = useState(false);
-  const [rows, setRows] = useState<CategoryAdminRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<CategoryAdminRow[]>(initialCategories);
+  const [loading, setLoading] = useState(false);
 
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -81,6 +112,7 @@ export default function BannerCategoryManager({
   const [categoryBanners, setCategoryBanners] = useState<BannerItem[]>([]);
   const [loadingBanners, setLoadingBanners] = useState(false);
   const [pinBusyId, setPinBusyId] = useState<string | null>(null);
+  const [fbBusyId, setFbBusyId] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
 
   const [modalSearch, setModalSearch] = useState('');
@@ -121,10 +153,7 @@ export default function BannerCategoryManager({
     }
   };
 
-  useEffect(() => {
-    loadCategories();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // หมวดหมู่ถูกโหลดมาจาก server แล้ว (initialCategories) — ไม่ต้องยิงซ้ำตอน mount
 
   // ปิด Modal เมื่อกดปุ่ม ESC
   useEffect(() => {
@@ -405,10 +434,24 @@ export default function BannerCategoryManager({
         return;
       }
 
-      await Promise.all([
-        refreshSelectedCategoryBanners(selectedCategory.id),
-        loadCategories(),
-      ]);
+      const nextPinned = !banner.is_pinned;
+      setCategoryBanners((prev) =>
+        sortCategoryBanners(
+          prev.map((item) =>
+            item.id === banner.id
+              ? {
+                  ...item,
+                  is_pinned: nextPinned,
+                  pin_order: nextPinned
+                    ? (data.banner?.pin_order ?? 9999)
+                    : 0,
+                }
+              : item
+          )
+        )
+      );
+      // อัปเดตตัวเลขในรายการหมวดหมู่ (1 query) โดยไม่ต้องดึงรายการรูปทั้งหมวดใหม่
+      await loadCategories();
     } finally {
       setPinBusyId(null);
     }
@@ -438,8 +481,31 @@ export default function BannerCategoryManager({
     });
   };
 
-  const handleDeleteBanner = async (bannerId: string) => {
-    if (!selectedCategory || !window.confirm('ยืนยันการลบรูปผลงานนี้?')) return;
+  const handleFbExport = async (banner: BannerItem) => {
+    setFbBusyId(banner.id);
+    setModalError(null);
+    try {
+      const res = await fetch(
+        `/api/admin/banners/${encodeURIComponent(banner.id)}/fb-export`
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setModalError(data.error ?? 'เตรียมไฟล์ไม่สำเร็จ');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `FB-${banner.code ?? 'image'}.jpg`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setFbBusyId(null);
+    }
+  };
+
+  const handleDeleteBanner = async (bannerId: string) => {    if (!selectedCategory || !window.confirm('ยืนยันการลบรูปผลงานนี้?')) return;
     const res = await fetch(
       `/api/admin/banners?id=${encodeURIComponent(bannerId)}`,
       { method: 'DELETE' }
@@ -1003,8 +1069,12 @@ export default function BannerCategoryManager({
                               >
                                 <div className="relative aspect-[3/4]">
                                   <img
-                                    src={b.watermarked_url}
+                                    src={thumbSrc(b.watermarked_url, b.watermarked_url)}
                                     alt={b.code ?? ''}
+                                    loading="lazy"
+                                    onError={(e) =>
+                                      handleImageError(e, b.watermarked_url)
+                                    }
                                     className="h-full w-full object-cover"
                                   />
                                   <span className="absolute left-1.5 top-1.5 rounded bg-[#090B10]/85 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-[#93C5FD]">
@@ -1061,6 +1131,20 @@ export default function BannerCategoryManager({
                                       <Pin className="h-3 w-3" />
                                       <span>ถอน</span>
                                     </button>
+
+                                    <button
+                                      type="button"
+                                      disabled={fbBusyId === b.id}
+                                      onClick={() => handleFbExport(b)}
+                                      title="โหลดไฟล์โพสต์ FB"
+                                      className="rounded bg-[#141720] p-1 text-zinc-300 hover:text-[#93C5FD] disabled:opacity-40"
+                                    >
+                                      {fbBusyId === b.id ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" />
+                                      ) : (
+                                        <Download className="h-3 w-3" />
+                                      )}
+                                    </button>
                                   </div>
                                 )}
                               </div>
@@ -1094,9 +1178,12 @@ export default function BannerCategoryManager({
                             >
                               <div className="relative aspect-[3/4]">
                                 <img
-                                  src={b.watermarked_url}
+                                  src={thumbSrc(b.watermarked_url, b.watermarked_url)}
                                   alt={b.code ?? ''}
                                   loading="lazy"
+                                  onError={(e) =>
+                                    handleImageError(e, b.watermarked_url)
+                                  }
                                   className="h-full w-full object-cover"
                                 />
                                 {(b.category_ids?.length ?? 0) > 1 &&
@@ -1138,6 +1225,20 @@ export default function BannerCategoryManager({
                                     className="rounded bg-[#141720] p-1 text-zinc-300 hover:text-[#93C5FD]"
                                   >
                                     <Tags className="h-3 w-3" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={fbBusyId === b.id}
+                                    onClick={() => handleFbExport(b)}
+                                    title="โหลดไฟล์โพสต์ FB"
+                                    className="rounded bg-[#141720] p-1 text-zinc-300 hover:text-[#93C5FD] disabled:opacity-40"
+                                  >
+                                    {fbBusyId === b.id ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Download className="h-3 w-3" />
+                                    )}
                                   </button>
 
                                   <button

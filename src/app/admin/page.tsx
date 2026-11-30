@@ -1,35 +1,29 @@
 import { Suspense } from 'react';
 import { connection } from 'next/server';
-import { createSupabaseServerClient } from '@/lib/supabase/server';
 import AdminLoginForm from '@/components/admin/AdminLoginForm';
 import AdminDashboardClient from '@/components/admin/AdminDashboardClient';
 import {
   AccountPublic,
-  AdminRole,
   BannerCategory,
   InstallmentSettings,
 } from '@/types/database';
 import { DEFAULT_INSTALLMENT_RATES } from '@/lib/installment-config';
+import { requireAdmin } from '@/lib/auth/guard';
+import {
+  getBannerCountsByCategory,
+  withCategoryCounts,
+} from '@/lib/banner-counts';
 
 async function AdminContent() {
   await connection();
 
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const auth = await requireAdmin();
 
-  if (!user) {
-    return <AdminLoginForm />;
-  }
+  if (!auth.ok) {
+    if (auth.response.status === 401) {
+      return <AdminLoginForm />;
+    }
 
-  const { data: roleRow } = await supabase
-    .from('admin_roles')
-    .select('role')
-    .eq('user_id', user.id)
-    .maybeSingle();
-
-  if (!roleRow) {
     return (
       <div className="mx-auto max-w-md rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-center text-sm text-red-300">
         บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบหลังบ้าน (กรุณาเพิ่ม user_id ลงตาราง admin_roles)
@@ -37,7 +31,7 @@ async function AdminContent() {
     );
   }
 
-  const role = roleRow.role as AdminRole;
+  const { supabase, user, role } = auth.ctx;
   const isOwner = role === 'owner';
 
   const [{ data: categoriesData }, { data: accountsData }, { data: settingsData }] =
@@ -57,6 +51,12 @@ async function AdminContent() {
         ? supabase.from('installment_settings').select('*').eq('id', 1).maybeSingle()
         : Promise.resolve({ data: null }),
     ]);
+
+  const categoryList = (categoriesData ?? []) as BannerCategory[];
+  const counts = await getBannerCountsByCategory(
+    supabase,
+    categoryList.map((cat) => cat.id)
+  );
 
   const username = (user.email ?? 'admin').split('@')[0];
 
@@ -78,7 +78,7 @@ async function AdminContent() {
       username={username}
       role={role}
       initialAccounts={(accountsData ?? []) as AccountPublic[]}
-      initialCategories={(categoriesData ?? []) as BannerCategory[]}
+      initialCategories={withCategoryCounts(categoryList, counts)}
       initialSettings={settings}
     />
   );

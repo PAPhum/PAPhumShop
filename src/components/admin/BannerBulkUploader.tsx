@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { Upload, Check, Link2, Loader2, Tag } from 'lucide-react';
 import { BannerCategory } from '@/types/database';
-import { processImageToWebP } from '@/lib/image-processor';
+import { processImageToWebP, processImageToThumbnail } from '@/lib/image-processor';
 
 interface BannerBulkUploaderProps {
   categories: BannerCategory[];
@@ -17,29 +17,44 @@ interface UploadedResultItem {
   watermarkedUrl: string;
 }
 
-async function uploadBlobToR2(
-  blob: Blob,
-  folder: string,
-  filename: string,
-  contentType: string
-): Promise<{ publicUrl: string; key: string }> {
+interface PresignFile {
+  folder: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  suffix: string;
+}
+
+interface PresignedUpload {
+  publicUrl: string;
+  key: string;
+  uploadUrl: string;
+}
+
+async function presignFiles(files: PresignFile[]): Promise<PresignedUpload[]> {
   const presignRes = await fetch('/api/admin/upload/presign', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      folder,
-      filename,
-      contentType,
-      size: blob.size,
-    }),
+    body: JSON.stringify({ files }),
   });
 
   const presign = await presignRes.json().catch(() => ({}));
-  if (!presignRes.ok || !presign.uploadUrl) {
-    throw new Error(presign.error ?? `ขอสิทธิ์อัปโหลดไม่สำเร็จ (${presignRes.status})`);
+
+  if (!presignRes.ok || !Array.isArray(presign.uploads) || presign.uploads.length === 0) {
+    throw new Error(
+      presign.error ?? `ขอสิทธิ์อัปโหลดไม่สำเร็จ (${presignRes.status})`
+    );
   }
 
-  const putRes = await fetch(presign.uploadUrl, {
+  return presign.uploads as PresignedUpload[];
+}
+
+async function putBlob(
+  upload: PresignedUpload,
+  blob: Blob,
+  contentType: string
+): Promise<void> {
+  const putRes = await fetch(upload.uploadUrl, {
     method: 'PUT',
     headers: { 'Content-Type': contentType },
     body: blob,
@@ -48,11 +63,17 @@ async function uploadBlobToR2(
   if (!putRes.ok) {
     throw new Error(`อัปโหลดไฟล์ขึ้น Cloudflare R2 ไม่สำเร็จ (${putRes.status})`);
   }
+}
 
-  return {
-    publicUrl: presign.publicUrl,
-    key: presign.key ?? '',
-  };
+async function readLongEdge(file: File): Promise<number | null> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const longEdge = Math.max(bitmap.width, bitmap.height);
+    bitmap.close();
+    return longEdge;
+  } catch {
+    return null;
+  }
 }
 
 export default function BannerBulkUploader({
@@ -69,6 +90,7 @@ export default function BannerBulkUploader({
   const [uploading, setUploading] = useState(false);
   const [progressText, setProgressText] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadWarnings, setUploadWarnings] = useState<string[]>([]);
   const [results, setResults] = useState<UploadedResultItem[]>([]);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
@@ -100,82 +122,146 @@ export default function BannerBulkUploader({
 
     setUploading(true);
     setUploadError(null);
+    setUploadWarnings([]);
     const uploadedBatch: UploadedResultItem[] = [];
+    const warnings: string[] = [];
+    let finished = 0;
 
     const trimmedCode = bannerCode.trim();
     const isNumericCode = /^\d+$/.test(trimmedCode);
     const startingNumber = isNumericCode ? parseInt(trimmedCode, 10) : null;
 
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setProgressText(`กำลังประมวลผลรูปที่ ${i + 1} จาก ${files.length}...`);
+    const uploadOne = async (file: File, index: number) => {
+      const currentCode =
+        startingNumber !== null
+          ? String(startingNumber + index)
+          : trimmedCode || null;
 
-        const currentCode =
-          startingNumber !== null
-            ? String(startingNumber + i)
-            : trimmedCode || null;
+      setProgressText(`กำลังประมวลผล ${finished + 1}/${files.length}...`);
 
-        const watermarkedBlob = await processImageToWebP(file, {
-          watermarkText: watermarkText.trim() || undefined,
-          quality: 0.88,
-          maxWidth: 1600,
-        });
+      const longEdge = await readLongEdge(file);
+      if (longEdge !== null && longEdge < 2048) {
+        warnings.push(`${file.name}: รูปเล็กกว่า 2048px โพสต์ FB จะไม่คม`);
+      }
 
-        const portUploaded = await uploadBlobToR2(
-          watermarkedBlob,
-          'portfolio',
-          `${file.name.replace(/\.[^.]+$/, '')}.webp`,
-          'image/webp'
-        );
+      const watermarkedBlob = await processImageToWebP(file, {
+        watermarkText: watermarkText.trim() || undefined,
+        quality: 0.88,
+        maxWidth: 1600,
+      });
 
-        let originalR2Key: string | null = null;
-        if (createDeliveryLink) {
-          const origUploaded = await uploadBlobToR2(
-            file,
-            'temp-deliveries',
-            file.name,
-            file.type || 'image/png'
-          );
-          originalR2Key = origUploaded.key || null;
-        }
+      const thumbBlob = await processImageToThumbnail(
+        watermarkedBlob,
+        480,
+        0.75
+      ).catch(() => null);
 
-        const saveRes = await fetch('/api/admin/banners', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            categoryIds: selectedCategoryIds,
-            code: currentCode,
-            watermarkedUrl: portUploaded.publicUrl,
-            isPublic,
-            originalR2Key,
-            originalFilename: file.name,
-          }),
-        });
+      const base = file.name.replace(/\.[^.]+$/, '');
+      const originalType = file.type || 'image/png';
 
-        const saveData = await saveRes.json();
-        if (!saveRes.ok) {
-          throw new Error(saveData.error ?? 'บันทึกข้อมูลผลงานลงฐานข้อมูลไม่สำเร็จ');
-        }
+      const payload: PresignFile[] = [
+        {
+          folder: 'portfolio',
+          filename: `${base}.webp`,
+          contentType: 'image/webp',
+          size: watermarkedBlob.size,
+          suffix: '',
+        },
+      ];
 
-        const origin = window.location.origin;
-
-        uploadedBatch.push({
-          filename: file.name,
-          code: currentCode,
-          watermarkedUrl: portUploaded.publicUrl,
-          deliveryLink: saveData.deliveryToken
-            ? `${origin}/deliver/${saveData.deliveryToken}`
-            : null,
+      if (thumbBlob) {
+        payload.push({
+          folder: 'portfolio',
+          filename: `${base}_thumb.webp`,
+          contentType: 'image/webp',
+          size: thumbBlob.size,
+          suffix: '_thumb',
         });
       }
 
+      if (createDeliveryLink) {
+        payload.push({
+          folder: 'temp-deliveries',
+          filename: file.name,
+          contentType: originalType,
+          size: file.size,
+          suffix: '',
+        });
+      }
+
+      const uploads = await presignFiles(payload);
+      const originalIndex = createDeliveryLink ? payload.length - 1 : -1;
+
+      await Promise.all(
+        uploads.map(async (upload, uploadIndex) => {
+          if (uploadIndex === 0) {
+            await putBlob(upload, watermarkedBlob, 'image/webp');
+          } else if (thumbBlob && payload[uploadIndex]?.suffix === '_thumb') {
+            await putBlob(upload, thumbBlob, 'image/webp');
+          } else if (uploadIndex === originalIndex) {
+            await putBlob(upload, file, originalType);
+          }
+        })
+      );
+
+      const saveRes = await fetch('/api/admin/banners', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          categoryIds: selectedCategoryIds,
+          code: currentCode,
+          watermarkedUrl: uploads[0].publicUrl,
+          isPublic,
+          originalR2Key:
+            originalIndex >= 0 ? uploads[originalIndex].key : null,
+          originalFilename: file.name,
+        }),
+      });
+
+      const saveData = await saveRes.json();
+      if (!saveRes.ok) {
+        throw new Error(saveData.error ?? 'บันทึกข้อมูลผลงานลงฐานข้อมูลไม่สำเร็จ');
+      }
+
+      const origin = window.location.origin;
+
+      uploadedBatch.push({
+        filename: file.name,
+        code: currentCode,
+        watermarkedUrl: uploads[0].publicUrl,
+        deliveryLink: saveData.deliveryToken
+          ? `${origin}/deliver/${saveData.deliveryToken}`
+          : null,
+      });
+
+      finished += 1;
+    };
+
+    try {
+      // อัปโหลดพร้อมกันสูงสุด 3 รูป (เดิมรอทีละรูป = 5 network op ต่อรูปติดกัน)
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < files.length) {
+          const index = cursor++;
+          await uploadOne(files[index], index);
+        }
+      };
+
+      await Promise.all(
+        Array.from({ length: Math.min(3, files.length) }, () => worker())
+      );
+
       setResults((prev) => [...uploadedBatch, ...prev]);
+      if (warnings.length > 0) setUploadWarnings(warnings);
       await fetchNextBannerCode();
     } catch (err) {
       setUploadError(
         err instanceof Error ? err.message : 'เกิดข้อผิดพลาดระหว่างอัปโหลดรูปภาพ'
       );
+      if (uploadedBatch.length > 0) {
+        setResults((prev) => [...uploadedBatch, ...prev]);
+      }
+      if (warnings.length > 0) setUploadWarnings(warnings);
     } finally {
       setUploading(false);
       setProgressText('');
@@ -274,6 +360,14 @@ export default function BannerBulkUploader({
           <p className="rounded-xl border border-red-500/25 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-400">
             {uploadError}
           </p>
+        )}
+
+        {uploadWarnings.length > 0 && (
+          <ul className="space-y-1 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-300">
+            {uploadWarnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
         )}
 
         <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.16] bg-[#0D0F14] px-4 py-8 text-center transition-colors hover:border-[#93C5FD]/60">

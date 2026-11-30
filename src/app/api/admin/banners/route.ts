@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { revalidateTag } from 'next/cache';
 import { randomBytes } from 'node:crypto';
-import { deleteR2Object } from '@/lib/r2';
+import { deleteR2Objects } from '@/lib/r2';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
 import { dbErrorResponse } from '@/lib/api-error';
 
@@ -44,9 +44,11 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
 
   if (searchParams.get('meta') === 'next_code') {
+    // ป้ายที่ต้องการคือ "เลขถัดไป" สำหรับเติมช่องฟอร์ม — ใช้ count แบบ estimated
+    // (ไม่สแกนทั้งตาราง) เพราะผู้ใช้แก้เลขเองได้ก่อนบันทึก
     const { count, error } = await supabase
       .from('banners')
-      .select('id', { count: 'exact', head: true });
+      .select('id', { count: 'estimated', head: true });
 
     if (error) {
       return dbErrorResponse('banners.next_code', error, 500);
@@ -188,13 +190,10 @@ export async function POST(req: NextRequest) {
   const origName = body.originalFilename ?? body.original_filename;
 
   if (origKey && origName) {
-    const nowIso = new Date().toISOString();
     const token = randomBytes(16).toString('hex');
     const expiresAt = new Date(
       Date.now() + 7 * 24 * 60 * 60 * 1000
     ).toISOString();
-
-    await supabase.from('deliveries').delete().lt('expires_at', nowIso);
 
     const { error: deliveryError } = await supabase.from('deliveries').insert({
       token,
@@ -411,6 +410,7 @@ export async function PATCH(req: NextRequest) {
     targetBanner.pinned_category_ids
   );
   const currentPinOrders = normalizePinOrders(targetBanner.pin_orders);
+  let resultPinOrder = 0;
 
   if (isPinned) {
     const { count } = await supabase
@@ -437,6 +437,7 @@ export async function PATCH(req: NextRequest) {
       ...currentPinOrders,
       [targetCatId]: nextOrder,
     };
+    resultPinOrder = nextOrder;
 
     const { error } = await supabase
       .from('banners')
@@ -472,7 +473,15 @@ export async function PATCH(req: NextRequest) {
   }
 
   revalidateTag('banners', { expire: 0 });
-  return jsonNoStore({ ok: true });
+  return jsonNoStore({
+    ok: true,
+    banner: {
+      id: bannerId,
+      category_id: targetCatId,
+      is_pinned: isPinned,
+      pin_order: resultPinOrder,
+    },
+  });
 }
 
 export async function DELETE(req: NextRequest) {
@@ -514,7 +523,7 @@ export async function DELETE(req: NextRequest) {
   }
 
   if (keys.size > 0) {
-    await Promise.allSettled([...keys].map((key) => deleteR2Object(key)));
+    await deleteR2Objects([...keys]);
   }
 
   revalidateTag('banners', { expire: 0 });

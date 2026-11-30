@@ -1,0 +1,107 @@
+import { describe, it, expect } from 'vitest';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  getBannerCountsByCategory,
+  withCategoryCounts,
+} from '../../src/lib/banner-counts';
+
+interface BannerRow {
+  id: string;
+  category_ids: string[];
+  pinned_category_ids: string[];
+}
+
+/**
+ * client ปลอมที่เลียนแบบ PostgREST: select().order().range() คืนข้อมูลทีละหน้า
+ * พร้อมบันทึกว่าเรียกกี่ครั้ง (ต้องเป็น 1 ครั้งต่อหน้า ไม่ใช่ 1 ครั้งต่อหมวด)
+ */
+function makeClient(rows: BannerRow[]) {
+  const rangeCalls: number[] = [];
+
+  const client = {
+    from() {
+      return {
+        select() {
+          return {
+            order() {
+              return {
+                async range(from: number, to: number) {
+                  rangeCalls.push(from);
+                  return { data: rows.slice(from, to + 1), error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  return { client: client as unknown as SupabaseClient, rangeCalls };
+}
+
+function makeRows(count: number, categoryId: string, pinnedEvery = 0) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `banner-${i}`,
+    category_ids: [categoryId],
+    pinned_category_ids: pinnedEvery > 0 && i % pinnedEvery === 0 ? [categoryId] : [],
+  }));
+}
+
+describe('getBannerCountsByCategory', () => {
+  it('counts totals and pinned per category from a single paginated scan', async () => {
+    const rows = makeRows(140, 'cat-a', 2);
+    const { client, rangeCalls } = makeClient(rows);
+
+    const counts = await getBannerCountsByCategory(client, ['cat-a']);
+
+    expect(counts.get('cat-a')).toEqual({ total_count: 140, pinned_count: 70 });
+    expect(rangeCalls).toEqual([0]);
+  });
+
+  it('pages through more than 1000 rows instead of stopping early', async () => {
+    const rows = makeRows(1450, 'cat-b', 5);
+    const { client, rangeCalls } = makeClient(rows);
+
+    const counts = await getBannerCountsByCategory(client, ['cat-b']);
+
+    expect(counts.get('cat-b')?.total_count).toBe(1450);
+    expect(counts.get('cat-b')?.pinned_count).toBe(290);
+    expect(rangeCalls).toEqual([0, 1000]);
+  });
+
+  it('ignores categories that are not requested and rows with no categories', async () => {
+    const rows: BannerRow[] = [
+      { id: '1', category_ids: ['cat-a'], pinned_category_ids: [] },
+      { id: '2', category_ids: [], pinned_category_ids: [] },
+      { id: '3', category_ids: ['cat-z'], pinned_category_ids: ['cat-z'] },
+    ];
+    const { client } = makeClient(rows);
+
+    const counts = await getBannerCountsByCategory(client, ['cat-a', 'cat-empty']);
+
+    expect(counts.get('cat-a')).toEqual({ total_count: 1, pinned_count: 0 });
+    expect(counts.get('cat-empty')).toEqual({ total_count: 0, pinned_count: 0 });
+    expect(counts.has('cat-z')).toBe(false);
+  });
+
+  it('does not hit the database when no categories are requested', async () => {
+    const { client, rangeCalls } = makeClient([]);
+
+    const counts = await getBannerCountsByCategory(client, []);
+
+    expect(counts.size).toBe(0);
+    expect(rangeCalls).toEqual([]);
+  });
+
+  it('merges counts onto category rows', () => {
+    const merged = withCategoryCounts(
+      [{ id: 'cat-a', name: 'A' }],
+      new Map([['cat-a', { total_count: 3, pinned_count: 1 }]])
+    );
+
+    expect(merged).toEqual([
+      { id: 'cat-a', name: 'A', total_count: 3, pinned_count: 1 },
+    ]);
+  });
+});
