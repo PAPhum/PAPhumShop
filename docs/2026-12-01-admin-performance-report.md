@@ -203,3 +203,23 @@ npx vitest run
 | sharp กับรูปใหญ่มาก (>8,000px) | ยังไม่ได้วัด memory บน Vercel — ปกติรูป ~5 MB ทำงานได้ |
 | EXIF rotation บนเบราว์เซอร์เก่า | `createImageBitmap` จัดการใน Chrome/Firefox; ต้องทดสอบ Safari จริง |
 | `createPresignedUploadUrl` ไม่มีใครเรียกแล้ว | ยังถูกใช้ใน unit test — เก็บไว้เป็น API กลาง |
+
+
+---
+
+## 9. หมายเหตุการ merge (หลัง push)
+
+ระหว่างทำงาน มี commit ใหม่บน `origin/main` 5 ก้อน (ลดสถานะไอดีเหลือ `Available | SoldOut`, ถอด PIN/crypto, เพิ่ม `src/proxy.ts`, migration 008/009 ขึ้น production, เขียน docs ใหม่ทั้งชุด)
+
+- merge เข้า work นี้แล้ว และ **เก็บของ upstream ไว้ทั้งหมด**: การตรวจ key ต้นฉบับต้องอยู่ใต้ `temp-deliveries/`, `isR2PublicUrl()`, หน้า staging ก่อนอัปโหลด, logger, proxy
+- migration ของผมถูกเปลี่ยนเลขเป็น **`010_indexes.sql`** (เพราะ 008 ถูกใช้ไปแล้ว)
+- เอกสารที่ upstream เขียนใหม่ (`AGENTS.md`, `docs/02,04,05`) ใช้ฉบับ upstream แล้วเติมเฉพาะส่วนที่งานนี้เปลี่ยน (thumbnail, fb-export, auth cache, index 010)
+
+### สถานะ gate หลัง merge
+
+| คำสั่ง | ผล |
+|---|---|
+| `npx tsc --noEmit` | ผ่าน |
+| `npm run build` | ผ่าน (Compiled successfully) |
+| `npx vitest run` | 30 passed |
+| `npm run lint` | 7 errors — ทั้งหมดเป็น error เดิม (`set-state-in-effect`/`purity`) ใน effect ที่ไม่ได้แก้ |
