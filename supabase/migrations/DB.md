@@ -149,3 +149,35 @@ where relname in ('accounts','admin_roles','banners','banner_categories','delive
 3. ห้าม `drop`/`create` ตารางหรือ view ที่มีอยู่แล้วในไฟล์ migration ใหม่ ให้ใช้ `if not exists` / `create or replace`
 4. งาน schema ใหม่ใช้เลข `010_*.sql` เป็นต้นไป และรันบน staging ก่อน production
 5. `original_r2_key` ของ `deliveries` ต้องอยู่ใน `temp-deliveries/` เสมอ (แอปบังคับที่ API แล้ว)
+
+---
+
+## Indexes บน production (pg_indexes, 2026-12-01)
+
+ผลจาก `select tablename, indexname, indexdef from pg_indexes where schemaname = 'public'`
+
+| ตาราง | index | นิยาม |
+|---|---|---|
+| `accounts` | `accounts_code_key` | UNIQUE btree (code) |
+| `accounts` | `accounts_pkey` | UNIQUE btree (id) |
+| `accounts` | `idx_accounts_status_created` | btree (status, created_at DESC) |
+| `admin_roles` | `admin_roles_pkey` | UNIQUE btree (user_id) |
+| `admin_roles` | `admin_roles_username_key` | UNIQUE btree (username) |
+| `banner_categories` | `banner_categories_pkey` | UNIQUE btree (id) |
+| `banner_categories` | `banner_categories_slug_key` | UNIQUE btree (slug) |
+| `banner_categories` | `idx_banner_categories_sort` | btree (sort_order, created_at) |
+| `banners` | `banners_pkey` | UNIQUE btree (id) |
+| `banners` | `idx_banners_category_ids` | gin (category_ids) |
+| `banners` | `idx_banners_category_pinned` | btree (category_id, is_pinned DESC, pin_order, created_at DESC) |
+| `banners` | `idx_banners_category_public_created` | btree (category_id, is_public, created_at DESC) |
+| `banners` | `idx_banners_pinned_category_ids` | gin (pinned_category_ids) |
+| `banners` | `idx_banners_public_pin` | btree (is_public, is_pinned DESC, pin_order, created_at DESC) |
+| `deliveries` | `deliveries_pkey` | UNIQUE btree (id) |
+| `deliveries` | `deliveries_token_key` | UNIQUE btree (token) |
+| `deliveries` | `idx_deliveries_expires` | btree (expires_at) |
+| `deliveries` | `idx_deliveries_token` | btree (token) — ซ้ำกับ deliveries_token_key |
+| `installment_settings` | `installment_settings_pkey` | UNIQUE btree (id) |
+| `visitor_logs` | `idx_visitor_logs_visited_at` | btree (visited_at DESC) |
+| `visitor_logs` | `visitor_logs_pkey` | UNIQUE btree (id) |
+
+**ยังขาด:** `deliveries(banner_id)` และ `banners(code)` — เพิ่มใน `010_indexes.sql`

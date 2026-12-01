@@ -78,7 +78,7 @@
 
 ### 2.9 เอกสาร/เครื่องมือ
 - `AGENTS.md`: แก้ให้ตรงความจริง — **ไม่มี PIN แล้ว** (`007_remove_pin_and_secrets.sql`), ไม่มี Google Sheets sync, ไม่มี `middleware.ts`
-- `supabase/migrations/010_indexes.sql`: index ที่ขาด (idempotent, guard ด้วย `to_regclass`)
+- `supabase/migrations/010_indexes.sql`: เพิ่มเฉพาะ index ที่ขาด (`deliveries(banner_id)`, `banners(code)`) — ที่เหลือมีอยู่แล้วบน production
 - `scripts/backfill-thumbs.mjs`: สร้าง thumbnail ให้รูปเก่าโดยอ่าน/เขียนผ่าน S3 API (ไม่ผ่าน `r2.dev` ที่มี rate limit)
 
 ---
@@ -121,14 +121,11 @@ Cloudflare Dashboard → R2 → bucket → **Settings → Object lifecycle rules
 
 เหตุผล: ลิงก์ลูกค้าอายุ 7 วัน + เผื่อ 1 วัน; ถ้าไม่ตั้ง ไฟล์ต้นฉบับเฉลี่ย 5 MB/รูปจะสะสมจนเกิน 10 GB ฟรี
 
-### 5.2 ตัดสินใจเรื่อง index (ทางเลือก แต่แนะนำ)
-1. รันบน Supabase SQL Editor (อ่านอย่างเดียว) เพื่อดู index ที่มีจริง:
-   ```sql
-   select tablename, indexname, indexdef from pg_indexes
-   where schemaname = 'public' order by tablename, indexname;
-   ```
-2. ถ้าไม่มี index พวกนี้ ให้รัน `supabase/migrations/010_indexes.sql` บน **staging ก่อน** แล้วจึงรัน production
-3. เอาผลที่ได้อัปเดตลง `supabase/migrations/DB.md` (ตอนนี้ DB.md ไม่มี dump index เลย)
+### 5.2 index (ตรวจแล้วเมื่อ 2026-12-01)
+
+1. รัน `pg_indexes` บน production แล้ว — index ส่วนใหญ่มีอยู่ครบ (GIN `banners(category_ids)`, GIN `banners(pinned_category_ids)`, `accounts(status, created_at desc)`, `deliveries(expires_at)`, `visitor_logs(visited_at desc)`, `banner_categories(sort_order, created_at)`)
+2. ที่ยังขาดจริงมี 2 ตัว: `deliveries(banner_id)` และ `banners(code)` — อยู่ใน `supabase/migrations/010_indexes.sql` (ตัวอื่นในไฟล์เป็น no-op) ให้รันบน **staging ก่อน** แล้วจึงรัน production
+3. รายการ index ทั้งหมดบันทึกไว้ใน `supabase/migrations/DB.md` แล้ว
 
 ### 5.3 ตรวจหลัง deploy
 - เปิด `/admin` → แท็บ "ตัดรูป / ส่งงาน" → กดปุ่มดาวน์โหลดข้างรูป (ไอคอนลูกศรลง) → ต้องได้ไฟล์ `FB-PMxxxx.jpg` ~300–600 KB

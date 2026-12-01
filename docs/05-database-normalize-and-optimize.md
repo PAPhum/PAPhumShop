@@ -82,5 +82,6 @@ public.is_owner()  -- มีแถวใน admin_roles และ role = 'owner'
 
 ## อัปเดต 2026-12-01 — index เพิ่มเติม (migration 010)
 
-- `supabase/migrations/010_indexes.sql` เพิ่ม index แบบ idempotent: GIN `banners(category_ids)`, GIN `banners(pinned_category_ids)`, `deliveries(banner_id)`, `deliveries(expires_at)`, `accounts(status, created_at desc)`, `visitor_logs(visited_at desc)`, `banner_categories(sort_order)`
-- ทุกคำสั่งถูก guard ด้วย `to_regclass`/`information_schema` จึงรันซ้ำได้และไม่แตะข้อมูลเดิม
+- ตรวจ `pg_indexes` ของ production แล้ว: index ส่วนใหญ่มีอยู่แล้ว (GIN `banners(category_ids)`, GIN `banners(pinned_category_ids)`, `accounts(status, created_at desc)`, `deliveries(expires_at)`, `visitor_logs(visited_at desc)`, `banner_categories(sort_order, created_at)`)
+- `010_indexes.sql` จึงเพิ่มเฉพาะที่ขาดจริง 2 ตัว: `deliveries(banner_id)` และ `banners(code)` — ที่เหลือเป็น no-op
+- รายการ index ทั้งหมดบันทึกไว้ใน `DB.md` แล้ว
