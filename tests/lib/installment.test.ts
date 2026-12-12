@@ -222,3 +222,37 @@ describe('Custom Interest Rate Override', () => {
     expect(result.interestRatePerPeriod).toBe(140);
   });
 });
+describe('Input guards (money safety)', () => {
+  const base = {
+    price: 3290,
+    downPayment: 1000,
+    minDownPayment: 0,
+    mode: 'weekly' as const,
+    periods: 4,
+    interestFreePeriods: 0,
+  };
+
+  it('rejects a negative down payment instead of charging interest on it', () => {
+    expect(() => calculateInstallmentPlan({ ...base, downPayment: -500 })).toThrow();
+  });
+
+  it('rejects NaN and Infinity down payments so quotes never print NaN', () => {
+    expect(() => calculateInstallmentPlan({ ...base, downPayment: Number.NaN })).toThrow();
+    expect(() => calculateInstallmentPlan({ ...base, downPayment: Number.POSITIVE_INFINITY })).toThrow();
+  });
+
+  it('rejects a negative minimum down payment', () => {
+    expect(() => calculateInstallmentPlan({ ...base, minDownPayment: -1 })).toThrow();
+  });
+
+  it('rejects a negative or non-finite interest rate', () => {
+    expect(() => calculateInstallmentPlan({ ...base, weeklyRate: -10 })).toThrow();
+    expect(() => calculateInstallmentPlan({ ...base, weeklyRate: Number.NaN })).toThrow();
+  });
+
+  it('treats a non-finite interest-free period count as zero', () => {
+    const result = calculateInstallmentPlan({ ...base, interestFreePeriods: Number.NaN });
+    expect(result.interestFreePeriods).toBe(0);
+    expect(result.chargeablePeriods).toBe(4);
+  });
+});

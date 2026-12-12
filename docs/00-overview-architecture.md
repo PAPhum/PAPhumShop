@@ -64,7 +64,7 @@ export type AccountStatus = 'Available' | 'SoldOut'; // PascalCase เท่า�
 | `SUPABASE_SERVICE_ROLE_KEY` | server เท่านั้น | ใช้ใน `src/lib/supabase/admin.ts` |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | server เท่านั้น | |
 | `R2_PUBLIC_URL` | server | ใช้ validate URL รูป |
-| `NEXT_PUBLIC_R2_PUBLIC_URL` | client | host ที่อนุญาตให้ optimize รูป |
+| `NEXT_PUBLIC_R2_PUBLIC_URL` | client | host ของ R2 ที่ `R2Image`/`toThumbnailUrl` ยอมรับ |
 | `NEXT_PUBLIC_SITE_URL` | server | ไม่บังคับ — ใช้ทำ `metadataBase` (fallback `https://paphumshop.vercel.app`) |
 
 **ไม่มีแล้ว:** `ENCRYPTION_SECRET_KEY`, `PIN_TOKEN_SECRET`, `GOOGLE_SHEETS_WEBHOOK_URL`, `GOOGLE_SHEETS_WEBHOOK_SECRET`

@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import R2Image from '@/components/R2Image';
 import {
   Search,
   Snowflake,
@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { StoreAccount } from '@/types/database';
 import { getDefaultInstallmentMode } from '@/lib/installment';
-import { isOptimizableImageUrl } from '@/lib/image-url';
 
 interface AccountCatalogClientProps {
   accounts?: StoreAccount[];
@@ -104,6 +103,7 @@ export default function AccountCatalogClient({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="ค้นหารหัส เช่น PM0001"
+              aria-label="ค้นหาไอดีด้วยรหัส"
               className="w-full rounded-2xl border border-white/[0.09] bg-[#12141C]/90 py-2.5 pl-10 pr-9 text-xs text-[#F1F5F9] placeholder:text-zinc-500 focus:border-[#93C5FD]/50 focus:outline-none sm:py-3 sm:text-sm"
             />
             {searchQuery && (
@@ -143,6 +143,7 @@ export default function AccountCatalogClient({
               value={maxPrice}
               onChange={(e) => setMaxPrice(e.target.value)}
               placeholder="เช่น 3000"
+              aria-label="กรองราคาไม่เกิน (บาท)"
               className="w-32 rounded-xl border border-white/[0.1] bg-[#0D0F14] px-3 py-1.5 text-xs tabular-nums text-[#F1F5F9] placeholder:text-zinc-600 focus:border-[#93C5FD]/50 focus:outline-none"
             />
             {[1000, 3000, 5000, 10000].map((preset) => (
@@ -211,7 +212,6 @@ export default function AccountCatalogClient({
             const lowestDown = isMonthly
               ? acc.min_down_monthly
               : acc.min_down_weekly;
-            const canOptimize = isOptimizableImageUrl(acc.main_image_url);
             const displayTags = getDisplayTags(acc.tags);
 
             return (
@@ -223,23 +223,13 @@ export default function AccountCatalogClient({
                 <div>
                   <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#0D0F14]">
                     {acc.main_image_url ? (
-                      canOptimize ? (
-                        <Image
-                          src={acc.main_image_url}
-                          alt={acc.code}
-                          fill
-                          priority={index < 4}
-                          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
-                          className="object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
-                        />
-                      ) : (
-                        <img
-                          src={acc.main_image_url}
-                          alt={acc.code}
-                          loading="lazy"
-                          className="h-full w-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
-                        />
-                      )
+                      <R2Image
+                        src={acc.main_image_url}
+                        alt={`ป้ายขายไอดี ${acc.code}`}
+                        priority={index < 2}
+                        sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+                        className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+                      />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-xs text-zinc-600">
                         ไม่มีรูปป้าย

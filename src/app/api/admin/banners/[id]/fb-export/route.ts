@@ -1,7 +1,8 @@
 import { NextRequest } from 'next/server';
 import sharp from 'sharp';
 import { jsonNoStore, requireAdmin } from '@/lib/auth/guard';
-import { getR2ObjectBuffer } from '@/lib/r2';
+import { getR2ObjectBuffer, DELIVERY_KEY_PREFIX } from '@/lib/r2';
+import { createSupabaseAdminClient } from '@/lib/supabase/admin';
 import { serverErrorResponse } from '@/lib/api-error';
 
 const MAX_LONG_EDGE = 2048;
@@ -22,7 +23,9 @@ export async function GET(
     const auth = await requireAdmin();
     if (!auth.ok) return auth.response;
 
-    const { supabase } = auth.ctx;
+    // ตาราง deliveries อ่านได้เฉพาะ owner — แต่ staff ต้อง export รูปได้
+    // จึงอ่านผ่าน service role หลังผ่าน requireAdmin() แล้ว
+    const supabase = createSupabaseAdminClient();
 
     const { data: delivery, error } = await supabase
       .from('deliveries')
@@ -44,9 +47,18 @@ export async function GET(
       );
     }
 
+    // อ่านได้เฉพาะไฟล์ในโฟลเดอร์ส่งงาน — กันการอ้าง key อื่นใน bucket
+    const originalKey = String(delivery.original_r2_key);
+    if (!originalKey.startsWith(DELIVERY_KEY_PREFIX)) {
+      return jsonNoStore(
+        { error: 'ไฟล์ต้นฉบับของรูปนี้หมดอายุแล้ว' },
+        { status: 404 }
+      );
+    }
+
     let source: Buffer;
     try {
-      source = await getR2ObjectBuffer(String(delivery.original_r2_key));
+      source = await getR2ObjectBuffer(originalKey);
     } catch {
       // ไฟล์ถูกลบไปแล้ว (ลิงก์หมดอายุ / R2 lifecycle rule)
       return jsonNoStore(

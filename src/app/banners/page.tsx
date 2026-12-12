@@ -1,6 +1,14 @@
+import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { getCachedBannerPortfolio } from '@/lib/public-data';
 import BannerPortfolioClient from '@/components/BannerPortfolioClient';
+
+export const metadata: Metadata = {
+  title: 'ผลงานออกแบบ & ตัดป้าย | PAPhum',
+  description:
+    'รวมผลงานทำป้ายขายไอดี RoV และงานออกแบบของ PAPhum เลือกดูตามหมวดหมู่ได้',
+  alternates: { canonical: '/banners' },
+};
 
 async function BannersSectionsLoader() {
   const { sections, totalWorksCount } = await getCachedBannerPortfolio();

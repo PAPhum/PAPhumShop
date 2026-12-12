@@ -66,7 +66,7 @@ if (!auth.ok) return auth.response;
 | `accounts_public` (view) | อ่านได้ (grant) | อ่านได้ |
 | `banners` | อ่านได้เฉพาะ `is_public = true` | admin เขียน, owner ลบ |
 | `banner_categories` | อ่านได้ | admin เขียน, owner ลบ |
-| `deliveries` | อ่านไม่ได้ (revoke แล้ว) | owner เท่านั้น |
+| `deliveries` | อ่านไม่ได้ (revoke แล้ว) | owner อ่าน/แก้/ลบ; staff insert ได้ผ่าน policy ที่จำกัด `temp-deliveries/` และ ≤7 วัน |
 | `installment_settings` | อ่านได้ | owner เขียน |
 | `visitor_logs` | อ่านไม่ได้ | owner อ่าน/ลบ |
 | `admin_roles` | อ่านไม่ได้ | อ่านเฉพาะแถวตัวเอง |
@@ -99,7 +99,7 @@ select relname, relrowsecurity from pg_class where relname in
 |---|---|
 | Rate limit เป็น memory ต่อ instance | ถ้าย้ายไป multi-instance/serverless ต้องใช้ Redis/Upstash |
 | ไม่มี CSRF token | พึ่ง `SameSite=Lax` ของ cookie Supabase — ควรเพิ่ม Origin check ถ้าเปิดใช้งานข้ามโดเมน |
-| `next/image` optimize รูปจาก R2 ผ่านโดเมนร้าน | ต้องเฝ้าดู quota ของ Vercel/ผู้ให้บริการ |
+| รูปจาก R2 ไม่ผ่าน Vercel Image Optimization อีกแล้ว | ใช้ `<R2Image>` (`src/components/R2Image.tsx`) เสิร์ฟ `_thumb.webp` 480px + ไฟล์เต็ม 1600px ด้วย `srcset` ตรงจาก Cloudflare CDN — ไม่มี transformation/quota ของ Vercel; อย่ากลับไปใช้ `next/image` กับรูป R2 |
 | ไม่มี 2FA | ผู้ใช้มี 3 คน ใช้ password + session 30 วัน |
 
 

@@ -1,10 +1,9 @@
 'use client';
 
 import { useState, useRef } from 'react';
-import Image from 'next/image';
+import R2Image from '@/components/R2Image';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { BannerItem } from '@/types/database';
-import { isOptimizableImageUrl } from '@/lib/image-url';
 
 interface BannerCoverflowCarouselProps {
   banners: BannerItem[];
@@ -38,24 +37,13 @@ export default function BannerCoverflowCarousel({
           onClick={() => onSelectBanner(0)}
           className="frost-card-interactive group relative aspect-[3/4] w-[230px] overflow-hidden rounded-2xl border border-[#93C5FD]/35 shadow-2xl sm:w-[270px] md:w-[295px]"
         >
-          {isOptimizableImageUrl(single.watermarked_url) ? (
-            <Image
-              src={single.watermarked_url}
-              alt={single.code ?? categoryName}
-              fill
-              priority
-              sizes="(max-width: 640px) 230px, (max-width: 768px) 270px, 295px"
-              className="object-cover object-top transition-transform duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
-            />
-          ) : (
-            <img
-              src={single.watermarked_url}
-              alt={single.code ?? categoryName}
-              loading="eager"
-              decoding="async"
-              className="h-full w-full object-cover object-top transition-transform duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
-            />
-          )}
+          <R2Image
+            src={single.watermarked_url}
+            alt={single.code ? `ผลงานตัดป้าย ${single.code}` : categoryName}
+            priority
+            sizes="(max-width: 640px) 230px, (max-width: 768px) 270px, 295px"
+            className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+          />
           {single.code && (
             <span className="absolute bottom-3 left-3 rounded-lg border border-white/15 bg-[#090B10]/85 px-2.5 py-1 text-xs font-semibold tabular-nums text-zinc-200 backdrop-blur-sm">
               {single.code}
@@ -120,7 +108,6 @@ export default function BannerCoverflowCarousel({
           const slotVirtualIdx = virtualIndex + offset;
           const realIdx = getCircularIndex(slotVirtualIdx, count);
           const banner = banners[realIdx];
-          const canOptimize = isOptimizableImageUrl(banner.watermarked_url);
 
           let positionClass = '';
           if (offset === 0) {
@@ -148,7 +135,7 @@ export default function BannerCoverflowCarousel({
 
           return (
             <button
-              key={slotVirtualIdx}
+              key={offset}
               type="button"
               tabIndex={offset === 0 ? 0 : -1}
               aria-hidden={Math.abs(offset) >= 3}
@@ -166,30 +153,16 @@ export default function BannerCoverflowCarousel({
               }}
               className={`group absolute aspect-[3/4] w-[215px] overflow-hidden rounded-2xl border bg-[#12141C] transition-all duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform sm:w-[255px] md:w-[285px] ${positionClass}`}
             >
-              {canOptimize ? (
-                <Image
-                  src={banner.watermarked_url}
-                  alt={banner.code ?? categoryName}
-                  fill
-                  priority={offset === 0}
-                  sizes="(max-width: 640px) 215px, (max-width: 768px) 255px, 285px"
-                  draggable={false}
-                  className={`object-cover object-top transition-transform duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    offset === 0 ? 'group-hover:scale-[1.03]' : ''
-                  }`}
-                />
-              ) : (
-                <img
-                  src={banner.watermarked_url}
-                  alt={banner.code ?? categoryName}
-                  loading={Math.abs(offset) <= 1 ? 'eager' : 'lazy'}
-                  decoding="async"
-                  draggable={false}
-                  className={`h-full w-full object-cover object-top transition-transform duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    offset === 0 ? 'group-hover:scale-[1.03]' : ''
-                  }`}
-                />
-              )}
+              <R2Image
+                src={banner.watermarked_url}
+                alt={banner.code ? `ผลงานตัดป้าย ${banner.code}` : categoryName}
+                priority={offset === 0}
+                sizes="(max-width: 640px) 215px, (max-width: 768px) 255px, 285px"
+                draggable={false}
+                className={`absolute inset-0 h-full w-full object-cover object-top transition-transform duration-[450ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  offset === 0 ? 'group-hover:scale-[1.03]' : ''
+                }`}
+              />
 
               {offset === 0 && banner.code && (
                 <span className="absolute bottom-3 left-3 rounded-lg border border-white/15 bg-[#090B10]/85 px-2.5 py-1 text-xs font-semibold tabular-nums text-zinc-200 backdrop-blur-sm">
@@ -229,7 +202,7 @@ export default function BannerCoverflowCarousel({
                 type="button"
                 aria-label={`ไปยังรูปปักหมุดที่ ${idx + 1}`}
                 onClick={() => jumpToRealIndex(idx)}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
+                className={`relative h-1.5 rounded-full transition-all duration-300 after:absolute after:-inset-2 after:content-[''] ${
                   isActive
                     ? 'w-5 bg-[#93C5FD]'
                     : 'w-1.5 bg-white/20 hover:bg-white/40'

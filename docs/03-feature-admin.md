@@ -7,7 +7,7 @@
 `src/app/admin/page.tsx` (Server Component)
 
 1. `await connection()` → อ่าน cookie/session สดทุกครั้ง
-2. `auth.getUser()` — ไม่มี user → `<AdminLoginForm />`
+2. `auth.getClaims()` (ตรวจ JWT ในเครื่อง + fallback `getUser()`) - ไม่มี user → `<AdminLoginForm />`
 3. query `admin_roles` ตาม `user_id` — ไม่มีแถว → ข้อความ "ไม่มีสิทธิ์"
 4. owner โหลดเพิ่ม: `accounts_public`, `installment_settings`
 5. ส่งต่อให้ `AdminDashboardClient` (client) พร้อม `username`, `role`

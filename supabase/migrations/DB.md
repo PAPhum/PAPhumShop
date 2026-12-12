@@ -1,7 +1,7 @@
 # DB.md — สถานะจริงของฐานข้อมูล production
 
-> อัปเดตล่าสุด: 30 พ.ย. 2026
-> วิธีเก็บข้อมูล: query production ด้วย service role (PostgREST OpenAPI) + ตรวจผลลัพธ์จาก migration 006–009
+> อัปเดตล่าสุด: 13 ธ.ค. 2026 (เพิ่ม `011_deliveries_policy.sql`, ยืนยัน index 010)
+> วิธีเก็บข้อมูล: query production ด้วย service role (PostgREST OpenAPI) + ตรวจผลลัพธ์จาก migration 006–011
 > **ไฟล์นี้เป็นบันทึกผลลัพธ์ ไม่ใช่ migration — ห้ามเอาไป execute**
 
 ## 1. ตารางและ view ที่มีจริง (7 ตาราง + 1 view)
@@ -126,7 +126,7 @@ migration 008 เพิ่ม constraint `accounts_status_check` และรว
 | `admin_roles` | SELECT เฉพาะแถวของตัวเอง (`auth.uid() = user_id`) |
 | `banners` | SELECT: `is_public = true or public.is_admin()`; INSERT/UPDATE: `public.is_admin()`; DELETE: `public.is_owner()` |
 | `banner_categories` | SELECT: ทุกคน; เขียน: `public.is_admin()`; ลบ: `public.is_owner()` |
-| `deliveries` | ALL: `public.is_owner()` — **revoke จาก anon แล้ว** |
+| `deliveries` | อ่าน: `public.is_owner()`; insert: `public.is_admin()` (จำกัด `temp-deliveries/%` + ≤7 วัน); update/delete: `public.is_owner()` — **revoke จาก anon แล้ว** |
 | `installment_settings` | SELECT: ทุกคน; เขียน: `public.is_owner()` |
 | `visitor_logs` | SELECT/DELETE: `public.is_owner()` (แอปเขียนด้วย service role) |
 
@@ -180,4 +180,4 @@ where relname in ('accounts','admin_roles','banners','banner_categories','delive
 | `visitor_logs` | `idx_visitor_logs_visited_at` | btree (visited_at DESC) |
 | `visitor_logs` | `visitor_logs_pkey` | UNIQUE btree (id) |
 
-**ยังขาด:** `deliveries(banner_id)` และ `banners(code)` — เพิ่มใน `010_indexes.sql`
+**หมายเหตุ:** `deliveries(banner_id)` และ `banners(code)` ถูกเพิ่มโดย `010_indexes.sql` แล้ว — ยังต้องรัน query ด้านบนซ้ำบน production เพื่อยืนยันว่า index ปรากฏจริง

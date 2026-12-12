@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
+import R2Image from '@/components/R2Image';
 import {
   ArrowLeft,
   Calculator,
@@ -18,7 +18,6 @@ import {
   getDefaultInstallmentMode,
 } from '@/lib/installment';
 import { resolveInstallmentRates } from '@/lib/installment-config';
-import { isOptimizableImageUrl } from '@/lib/image-url';
 import ImageLightbox from './ImageLightbox';
 
 interface AccountDetailClientProps {
@@ -36,6 +35,24 @@ function resolveAccountPlanMode(
   if (normalized.includes('ผ่อนรายเดือน')) return 'monthly';
   if (normalized.includes('ผ่อนรายสัปดาห์')) return 'weekly';
   return getDefaultInstallmentMode(price);
+}
+
+/** ทางสำรองสำหรับเบราว์เซอร์ที่ไม่มี navigator.clipboard (in-app browser / http) */
+function copyTextFallback(text: string): boolean {
+  try {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.top = '-9999px';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export default function AccountDetailClient({
@@ -71,13 +88,16 @@ export default function AccountDetailClient({
       : account.interest_free_months;
 
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [downPayment, setDownPayment] = useState<number>(
-    Math.min(minDown, account.price)
+  // เก็บเป็น string เพื่อให้ลบ/แก้ตัวเลขในช่องได้จริง (controlled number ทำให้ลบไม่ได้)
+  const [downPaymentInput, setDownPaymentInput] = useState<string>(() =>
+    String(Math.min(minDown, account.price))
   );
-  const [installmentCount, setInstallmentCount] = useState<number>(
-    Math.max(1, freePeriods || (planType === 'weekly' ? 4 : 2))
+  const [periodInput, setPeriodInput] = useState<string>(() =>
+    String(Math.max(1, freePeriods || (planType === 'weekly' ? 4 : 2)))
   );
-  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>(
+    'idle'
+  );
 
   const canCalculate = Number.isFinite(account.price) && account.price > 0;
 
@@ -85,16 +105,18 @@ export default function AccountDetailClient({
     if (!canCalculate) return null;
 
     const minDownPayment = Math.max(0, Math.min(minDown, account.price));
+    const parsedDown = Number(downPaymentInput.trim());
     const safeDown = Math.min(
       account.price,
       Math.max(
         minDownPayment,
-        Number.isFinite(downPayment) ? downPayment : minDownPayment
+        Number.isFinite(parsedDown) && parsedDown > 0 ? parsedDown : minDownPayment
       )
     );
+    const parsedPeriods = Number.parseInt(periodInput, 10);
     const periods = Math.min(
       24,
-      Math.max(1, Math.trunc(installmentCount) || 1)
+      Math.max(1, Number.isFinite(parsedPeriods) ? parsedPeriods : 1)
     );
 
     try {
@@ -115,8 +137,8 @@ export default function AccountDetailClient({
     canCalculate,
     account.price,
     minDown,
-    downPayment,
-    installmentCount,
+    downPaymentInput,
+    periodInput,
     freePeriods,
     planType,
     rates,
@@ -124,25 +146,31 @@ export default function AccountDetailClient({
 
   const unitLabel = planType === 'weekly' ? 'สัปดาห์' : 'เดือน';
 
+  const quoteText = calculation
+    ? [
+        `สนใจไอดี ${account.code}`,
+        `ราคา: ${account.price.toLocaleString('en-US')} บาท`,
+        `ผ่อนราย${unitLabel} (ดาวน์ ${calculation.downPayment.toLocaleString('en-US')} / ${calculation.periods} ${unitLabel})`,
+        `งวดละ ${calculation.amountPerPeriod.toLocaleString('en-US')} บาท`,
+      ].join('\n')
+    : '';
+
   const handleCopyInquiry = async () => {
     if (!calculation) return;
 
-    const text = [
-      `สนใจไอดี ${account.code}`,
-      `ราคา: ${account.price.toLocaleString('en-US')} บาท`,
-      `ผ่อนราย${unitLabel} (ดาวน์ ${calculation.downPayment.toLocaleString('en-US')} / ${calculation.periods} ${unitLabel})`,
-      `งวดละ ${calculation.amountPerPeriod.toLocaleString('en-US')} บาท`,
-    ].join('\n');
+    const text = quoteText;
 
-    await navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        setCopiedSummary(true);
-        setTimeout(() => setCopiedSummary(false), 2500);
-      })
-      .catch(() => {
-        setCopiedSummary(false);
-      });
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else if (!copyTextFallback(text)) {
+        throw new Error('clipboard unavailable');
+      }
+      setCopyStatus('copied');
+      window.setTimeout(() => setCopyStatus('idle'), 2500);
+    } catch {
+      setCopyStatus('failed');
+    }
   };
 
   return (
@@ -171,22 +199,13 @@ export default function AccountDetailClient({
                   onClick={() => setLightboxIndex(0)}
                   className="frost-card-interactive group relative mx-auto block aspect-[4/5] w-full max-w-md overflow-hidden rounded-2xl bg-[#0D0F14]"
                 >
-                  {isOptimizableImageUrl(allImages[0]) ? (
-                    <Image
-                      src={allImages[0]}
-                      alt={account.code}
-                      fill
-                      priority
-                      sizes="(max-width: 768px) 92vw, 448px"
-                      className="object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.02]"
-                    />
-                  ) : (
-                    <img
-                      src={allImages[0]}
-                      alt={account.code}
-                      className="h-full w-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.02]"
-                    />
-                  )}
+                  <R2Image
+                    src={allImages[0]}
+                    alt={`ป้ายขายไอดี ${account.code}`}
+                    priority
+                    sizes="(max-width: 768px) 92vw, 448px"
+                    className="absolute inset-0 h-full w-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.02]"
+                  />
                   <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#090B10]/85 px-3 py-1.5 text-xs font-medium text-zinc-200">
                     <Images className="h-3.5 w-3.5 text-[#93C5FD]" />
                     <span>ดูรูปใหญ่ ({allImages.length})</span>
@@ -206,22 +225,12 @@ export default function AccountDetailClient({
                           onClick={() => setLightboxIndex(idx + 1)}
                           className="frost-card-interactive relative aspect-square overflow-hidden rounded-xl bg-[#0D0F14]"
                         >
-                          {isOptimizableImageUrl(imgUrl) ? (
-                            <Image
-                              src={imgUrl}
-                              alt={`${account.code}-${idx + 2}`}
-                              fill
-                              sizes="(max-width: 640px) 22vw, 120px"
-                              className="object-cover"
-                            />
-                          ) : (
-                            <img
-                              src={imgUrl}
-                              alt={`${account.code}-${idx + 2}`}
-                              loading="lazy"
-                              className="h-full w-full object-cover"
-                            />
-                          )}
+                          <R2Image
+                            src={imgUrl}
+                            alt={`รูปที่ ${idx + 2} ของไอดี ${account.code}`}
+                            sizes="(max-width: 640px) 22vw, 120px"
+                            className="absolute inset-0 h-full w-full object-cover"
+                          />
                         </button>
                       ))}
                     </div>
@@ -339,8 +348,9 @@ export default function AccountDetailClient({
                     min={Math.max(0, Math.min(minDown, account.price))}
                     max={account.price}
                     step={100}
-                    value={downPayment}
-                    onChange={(e) => setDownPayment(Number(e.target.value))}
+                    value={downPaymentInput}
+                    onChange={(e) => setDownPaymentInput(e.target.value)}
+                    aria-label="เงินดาวน์ (บาท)"
                     className="w-full rounded-xl border border-white/[0.1] bg-[#0D0F14] px-3.5 py-2.5 text-sm font-semibold tabular-nums text-[#F1F5F9] focus:border-[#93C5FD]/50 focus:outline-none"
                   />
                 </div>
@@ -361,8 +371,9 @@ export default function AccountDetailClient({
                     inputMode="numeric"
                     min={1}
                     max={24}
-                    value={installmentCount}
-                    onChange={(e) => setInstallmentCount(Number(e.target.value))}
+                    value={periodInput}
+                    onChange={(e) => setPeriodInput(e.target.value)}
+                    aria-label={`จำนวนงวด (${unitLabel})`}
                     className="w-full rounded-xl border border-white/[0.1] bg-[#0D0F14] px-3.5 py-2.5 text-sm font-semibold tabular-nums text-[#F1F5F9] focus:border-[#93C5FD]/50 focus:outline-none"
                   />
                 </div>
@@ -401,10 +412,15 @@ export default function AccountDetailClient({
                   onClick={handleCopyInquiry}
                   className="flex w-full items-center justify-center gap-2 rounded-full bg-[#F1F5F9] py-3 text-xs font-semibold text-[#090B10] transition-all active:scale-95 hover:bg-white sm:text-sm"
                 >
-                  {copiedSummary ? (
+                  {copyStatus === 'copied' ? (
                     <>
                       <Check className="h-4 w-4" />
                       <span>คัดลอกแล้ว</span>
+                    </>
+                  ) : copyStatus === 'failed' ? (
+                    <>
+                      <Copy className="h-4 w-4" />
+                      <span>คัดลอกอัตโนมัติไม่ได้ — แตะข้อความด้านล่าง</span>
                     </>
                   ) : (
                     <>
@@ -413,6 +429,12 @@ export default function AccountDetailClient({
                     </>
                   )}
                 </button>
+
+                {copyStatus === 'failed' && quoteText && (
+                  <pre className="select-all whitespace-pre-wrap rounded-xl border border-white/[0.08] bg-[#0D0F14] p-3 text-xs leading-relaxed text-zinc-300">
+                    {quoteText}
+                  </pre>
+                )}
               </div>
             )}
           </div>

@@ -89,6 +89,12 @@ export function calculateInstallmentPlan(input: InstallmentInput): InstallmentRe
   if (!Number.isInteger(periods) || periods < 1) {
     throw new Error('จำนวนงวดต้องเป็นจำนวนเต็มตั้งแต่ 1 งวดขึ้นไป');
   }
+  if (!Number.isFinite(minDownPayment) || minDownPayment < 0) {
+    throw new Error('เงินดาวน์ขั้นต่ำต้องไม่ติดลบ');
+  }
+  if (!Number.isFinite(downPayment) || downPayment < 0) {
+    throw new Error('เงินดาวน์ต้องไม่ติดลบ');
+  }
   if (downPayment < minDownPayment) {
     throw new Error(`เงินดาวน์ต้องไม่ต่ำกว่าขั้นต่ำ (${formatNumber(minDownPayment)} บาท)`);
   }
@@ -96,11 +102,17 @@ export function calculateInstallmentPlan(input: InstallmentInput): InstallmentRe
     throw new Error('เงินดาวน์ต้องไม่เกินราคาไอดี');
   }
 
-  const safeFreePeriods = Math.max(0, Math.floor(interestFreePeriods));
+  const safeFreePeriods = Number.isFinite(interestFreePeriods)
+    ? Math.max(0, Math.floor(interestFreePeriods))
+    : 0;
   const interestRatePerPeriod =
     mode === 'weekly'
       ? (input.weeklyRate ?? WEEKLY_INTEREST_RATE)
       : (input.monthlyRate ?? MONTHLY_INTEREST_RATE);
+
+  if (!Number.isFinite(interestRatePerPeriod) || interestRatePerPeriod < 0) {
+    throw new Error('อัตราดอกเบี้ยไม่ถูกต้อง');
+  }
 
   const principal = price - downPayment;
   const chargeablePeriods = Math.max(0, periods - safeFreePeriods);

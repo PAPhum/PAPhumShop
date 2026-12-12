@@ -54,12 +54,30 @@ export function checkRateLimit(
   return { ok: true, remaining: Math.max(0, limit - existing.count), retryAfter: 0 };
 }
 
+const IP_PATTERN = /^[0-9a-fA-F.:]{3,45}$/;
+
+function normalizeIp(raw: string | null | undefined): string | null {
+  const value = (raw ?? '').trim();
+  if (!value || value.length > 45 || !IP_PATTERN.test(value)) return null;
+  return value;
+}
+
+/**
+ * IP ของผู้เรียก — ใช้ค่าที่ proxy ใส่ให้ก่อน (x-real-ip) และถอยไปใช้ hop ขวาสุด
+ * ของ x-forwarded-for เพราะ hop ซ้ายสุดเป็นค่าที่ client ปลอมมาได้
+ */
 export function getClientIp(req: Request): string {
+  const realIp = normalizeIp(req.headers.get('x-real-ip'));
+  if (realIp) return realIp;
+
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
+    const hops = forwarded.split(',').map((hop) => hop.trim()).filter(Boolean);
+    for (let i = hops.length - 1; i >= 0; i -= 1) {
+      const ip = normalizeIp(hops[i]);
+      if (ip) return ip;
+    }
   }
 
-  return req.headers.get('x-real-ip')?.trim() || 'unknown';
+  return 'unknown';
 }

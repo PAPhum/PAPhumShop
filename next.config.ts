@@ -13,7 +13,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   images: {
-    formats: ['image/avif', 'image/webp'],
+    // ไฟล์ถูกแปลงเป็น WebP ตั้งแต่ฝั่ง client แล้ว — ไม่เปิด AVIF ซ้ำ
+    // เพื่อลดจำนวน transformation ที่กินโควต้า Vercel
+    formats: ['image/webp'],
+    minimumCacheTTL: 31536000,
     remotePatterns: [
       {
         protocol: 'https',
@@ -76,6 +79,15 @@ const nextConfig: NextConfig = {
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
           ...securityHeaders,
         ],
+      },
+      {
+        // หลังบ้านไม่ต้องให้ search engine เก็บ
+        source: '/admin/:path*',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+      {
+        source: '/admin',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
       },
     ];
   },

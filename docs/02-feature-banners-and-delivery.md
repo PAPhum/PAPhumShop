@@ -6,7 +6,7 @@
 
 - `getCachedBannerPortfolio()` / `getCachedBannerCategoryPage()` ใน `src/lib/public-data.ts`
 - ดึงเฉพาะ `is_public = true` เรียงตาม pinned ก่อน (`pinned_category_ids` + `pin_orders`) แล้วจึงตาม `created_at`
-- แบ่งหน้า 12 รายการ/หน้า; `?page=` ถูก clamp ให้อยู่ในช่วง `1..totalPages`
+- แบ่งหน้า 24 รายการ/หน้า; `?page=` ถูก clamp ให้อยู่ในช่วง `1..totalPages`
 - `params` ถูก decode โดย Next แล้ว — ห้าม `decodeURIComponent` ซ้ำ
 - ไม่พบ slug → `notFound()`
 

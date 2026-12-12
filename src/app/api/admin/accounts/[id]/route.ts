@@ -66,7 +66,15 @@ export async function PATCH(
       );
     }
 
-    const nextGalleryUrls = normalizeR2ImageUrls(body.gallery_urls ?? []);
+    const { data: beforeRow } = await supabase
+      .from('accounts')
+      .select('main_image_url, gallery_urls, tags, price, status')
+      .eq('id', id)
+      .maybeSingle();
+
+    const nextGalleryUrls = normalizeR2ImageUrls(
+      body.gallery_urls ?? beforeRow?.gallery_urls ?? []
+    );
     if (nextGalleryUrls === null) {
       return jsonNoStore(
         { error: 'รูปในแกลเลอรีต้องเป็นไฟล์บนพื้นที่จัดเก็บของร้าน (ไม่เกิน 20 รูป)' },
@@ -74,17 +82,16 @@ export async function PATCH(
       );
     }
 
-    const { data: beforeRow } = await supabase
-      .from('accounts')
-      .select('main_image_url, gallery_urls')
-      .eq('id', id)
-      .maybeSingle();
+    // ห้ามเดาสถานะ: PATCH ที่ไม่ส่ง status ต้องไม่เปลี่ยนขายแล้วกลับเป็นพร้อมขาย
+    if (!VALID_STATUSES.includes(body.status)) {
+      return jsonNoStore({ error: 'สถานะไม่ถูกต้อง' }, { status: 400 });
+    }
+    const status = body.status as AccountStatus;
 
-    const status: AccountStatus = VALID_STATUSES.includes(body.status)
-      ? body.status
-      : 'Available';
-
-    const priceNum = Math.max(0, Number(body.price) || 0);
+    const priceNum = Number(body.price);
+    if (!Number.isFinite(priceNum) || priceNum < 0) {
+      return jsonNoStore({ error: 'ราคาไม่ถูกต้อง' }, { status: 400 });
+    }
 
     const updateData = {
       code,
@@ -94,7 +101,7 @@ export async function PATCH(
       min_down_monthly: Math.max(0, Math.trunc(Number(body.min_down_monthly) || 0)),
       interest_free_weeks: Math.max(0, Math.trunc(Number(body.interest_free_weeks) || 0)),
       interest_free_months: Math.max(0, Math.trunc(Number(body.interest_free_months) || 0)),
-      tags: Array.isArray(body.tags) ? body.tags : [],
+      tags: Array.isArray(body.tags) ? body.tags : (beforeRow?.tags ?? []),
       description: body.description ? String(body.description) : null,
       main_image_url: nextMainUrl,
       gallery_urls: nextGalleryUrls,

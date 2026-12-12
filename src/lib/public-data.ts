@@ -247,9 +247,13 @@ export async function getCachedBannerCategoryPage(
       const { data: bannersData, error: bannerError } = await supabase
         .from('banners')
         .select(PUBLIC_BANNER_COLUMNS)
-        .contains('category_ids', [category.id])
+        // ต้องใช้เงื่อนไขเดียวกับหน้า /banners (category_ids ก่อน ถ้าไม่มีใช้ category_id เดิม)
+        .or(
+          `category_ids.cs.{${category.id}},category_id.eq.${category.id}`
+        )
         .eq('is_public', true)
         .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
         .limit(2000);
 
       if (bannerError) throw bannerError;

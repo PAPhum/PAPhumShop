@@ -46,4 +46,20 @@ describe('isOptimizableImageUrl', () => {
     expect(isOptimizableImageUrl('https://example.com/a.webp')).toBe(false);
     expect(isOptimizableImageUrl(null)).toBe(false);
   });
+
+  it('rejects protocol-relative URLs that would leave the site', () => {
+    expect(isOptimizableImageUrl('//evil.example/a.webp')).toBe(false);
+  });
+});
+
+describe('toThumbnailUrl edge cases', () => {
+  it('still finds the thumbnail when the URL carries a fragment', () => {
+    expect(toThumbnailUrl(`${R2}/portfolio/2026/12/abc.webp#top`)).toBe(
+      `${R2}/portfolio/2026/12/abc_thumb.webp#top`
+    );
+  });
+
+  it('does not rewrite a name that merely contains .webp in the middle', () => {
+    expect(toThumbnailUrl(`${R2}/portfolio/2026/12/abc.webp.backup.png`)).toBeNull();
+  });
 });

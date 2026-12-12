@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { X, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
 import ModalPortal from './ModalPortal';
 
@@ -21,6 +21,9 @@ export default function ImageLightbox({
 }: ImageLightboxProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [zoomed, setZoomed] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setCurrentIndex(initialIndex);
@@ -59,6 +62,16 @@ export default function ImageLightbox({
 
   useEffect(() => {
     if (!isOpen) return;
+
+    // ย้าย focus เข้า dialog และคืนให้ปุ่มเดิมตอนปิด (a11y)
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const focusTimer = window.setTimeout(() => {
+      closeButtonRef.current?.focus();
+    }, 0);
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowRight' && images.length > 1) {
@@ -69,9 +82,30 @@ export default function ImageLightbox({
         setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
         setZoomed(false);
       }
+      if (e.key === 'Tab') {
+        // กัก focus ไว้ใน dialog ไม่ให้ tab ออกไปเนื้อหาด้านหลัง
+        const focusables = dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], img[tabindex]:not([tabindex="-1"])'
+        );
+        if (!focusables || focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus?.();
+    };
   }, [isOpen, images.length, onClose]);
 
   if (!isOpen || images.length === 0) return null;
@@ -81,9 +115,11 @@ export default function ImageLightbox({
   return (
     <ModalPortal>
       <div
+        ref={dialogRef}
         className="fixed inset-0 z-[60] flex flex-col bg-[#070709]/95 backdrop-blur-md overscroll-none animate-modal-in"
         role="dialog"
         aria-modal="true"
+        aria-label={title ? `ดูภาพขยาย ${title}` : 'ดูภาพขยาย'}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-4 py-3">
           <div className="flex items-center gap-3">
@@ -119,12 +155,13 @@ export default function ImageLightbox({
             </button>
 
             <button
+              ref={closeButtonRef}
               type="button"
               onClick={onClose}
               aria-label="ปิด"
               className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] bg-[#111216] text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>

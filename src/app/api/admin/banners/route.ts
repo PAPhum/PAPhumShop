@@ -49,24 +49,33 @@ async function getBanners(req: NextRequest) {
   const { searchParams } = new URL(req.url);
 
   if (searchParams.get('meta') === 'next_code') {
-    // ใช้รหัสสูงสุดที่มีอยู่จริง ไม่ใช้ count (PostgREST estimate คลาดเคลื่อนหลัง insert
-    // ทำให้รหัสซ้ำได้) — รหัสเป็นตัวเลขล้วนหรือมี prefix ตัวอักษรแล้วตามด้วยตัวเลข
-    const { data: codeRows, error } = await supabase
-      .from('banners')
-      .select('code')
-      .order('code', { ascending: false })
-      .limit(200);
-
-    if (error) {
-      return dbErrorResponse('banners.next_code', error, 500);
-    }
-
+    // รหัสผลงานคือตัวเลขล้วน 1-6 หลัก (เช่น 1218) แต่ตาราง banners มีแถวเก่า
+    // ที่ code เป็น GUID/ชื่อจากยุค import เดิม — ต้องกรองออกก่อนหาค่าสูงสุด
+    // ไม่งั้นจะได้รหัสยาว ๆ อย่าง 574324704785
+    const CODE_PAGE = 1000;
+    const MAX_PAGES = 20;
     let maxCode = 0;
-    for (const row of codeRows ?? []) {
-      const digits = String(row.code ?? '').match(/(\d+)\s*$/);
-      if (!digits) continue;
-      const value = Number.parseInt(digits[1], 10);
-      if (Number.isFinite(value) && value > maxCode) maxCode = value;
+
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const from = page * CODE_PAGE;
+      const { data: codeRows, error } = await supabase
+        .from('banners')
+        .select('code')
+        .order('id', { ascending: true })
+        .range(from, from + CODE_PAGE - 1);
+
+      if (error) {
+        return dbErrorResponse('banners.next_code', error, 500);
+      }
+
+      for (const row of codeRows ?? []) {
+        const trimmed = String(row.code ?? '').trim();
+        if (!/^\d{1,6}$/.test(trimmed)) continue;
+        const value = Number.parseInt(trimmed, 10);
+        if (value > maxCode) maxCode = value;
+      }
+
+      if (!codeRows || codeRows.length < CODE_PAGE) break;
     }
 
     return jsonNoStore({ total: maxCode, nextCode: String(maxCode + 1) });
@@ -135,48 +144,6 @@ async function createBanner(req: NextRequest) {
     return jsonNoStore({ error: 'ข้อมูลไม่ถูกต้อง' }, { status: 400 });
   }
 
-  if (body.action === 'create_category') {
-    const name = String(body.name ?? '').trim();
-    if (!name) {
-      return jsonNoStore({ error: 'กรุณาระบุชื่อหมวดหมู่' }, { status: 400 });
-    }
-
-    const slug =
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9ก-๙@_-]+/g, '-')
-        .replace(/^-+|-+$/g, '') || `cat-${Date.now()}`;
-
-    const { data: maxRow } = await supabase
-      .from('banner_categories')
-      .select('sort_order')
-      .eq('hide_preview', false)
-      .order('sort_order', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    const { data: category, error } = await supabase
-      .from('banner_categories')
-      .insert({
-        name,
-        slug,
-        description: body.description ? String(body.description).trim() : null,
-        logo_url: body.logo_url ? String(body.logo_url).trim() : null,
-        sort_order: (maxRow?.sort_order ?? 0) + 1,
-        hide_preview: Boolean(body.hide_preview),
-      })
-      .select('*')
-      .single();
-
-    if (error) {
-      return dbErrorResponse('banners.create_category', error, 400);
-    }
-
-    revalidateTag('categories', { expire: 0 });
-    revalidateTag('banners', { expire: 0 });
-    return jsonNoStore({ category });
-  }
-
   const watermarkedUrl = String(
     body.watermarkedUrl ?? body.watermarked_url ?? ''
   ).trim();
@@ -196,6 +163,20 @@ async function createBanner(req: NextRequest) {
     : body.categoryId || body.category_id
       ? [String(body.categoryId ?? body.category_id).trim()].filter(Boolean)
       : [];
+
+  const origKey = body.originalR2Key ?? body.original_r2_key;
+  const origName = body.originalFilename ?? body.original_filename;
+  const shouldCreateDelivery = Boolean(origKey && origName);
+  const keyValue = origKey ? String(origKey).trim() : '';
+
+  // ต้องเป็นไฟล์ในโฟลเดอร์ส่งงานเท่านั้น กันการอ้างไฟล์โฟลเดอร์ accounts/ (owner-only)
+  // ตรวจก่อน insert เพื่อไม่ให้เหลือแถว banner ที่ไม่มีลิงก์ส่งงาน
+  if (shouldCreateDelivery && !keyValue.startsWith(DELIVERY_KEY_PREFIX)) {
+    return jsonNoStore(
+      { error: 'ไฟล์ต้นฉบับต้องอยู่ในโฟลเดอร์ temp-deliveries เท่านั้น' },
+      { status: 400 }
+    );
+  }
 
   const { data: banner, error: bannerError } = await supabase
     .from('banners')
@@ -218,20 +199,8 @@ async function createBanner(req: NextRequest) {
   }
 
   let deliveryToken: string | null = null;
-  const origKey = body.originalR2Key ?? body.original_r2_key;
-  const origName = body.originalFilename ?? body.original_filename;
 
-  if (origKey && origName) {
-    const keyValue = String(origKey).trim();
-
-    // ต้องเป็นไฟล์ในโฟลเดอร์ส่งงานเท่านั้น กันการอ้างไฟล์โฟลเดอร์ accounts/ (owner-only)
-    if (!keyValue.startsWith(DELIVERY_KEY_PREFIX)) {
-      return jsonNoStore(
-        { error: 'ไฟล์ต้นฉบับต้องอยู่ในโฟลเดอร์ temp-deliveries เท่านั้น' },
-        { status: 400 }
-      );
-    }
-
+  if (shouldCreateDelivery) {
     const token = randomBytes(16).toString('hex');
     const expiresAt = new Date(
       Date.now() + 7 * 24 * 60 * 60 * 1000
@@ -245,9 +214,13 @@ async function createBanner(req: NextRequest) {
       expires_at: expiresAt,
     });
 
-    if (!deliveryError) {
-      deliveryToken = token;
+    if (deliveryError) {
+      // ล้มทั้งชุด: ไม่ปล่อยให้มีผลงานที่ไม่มีลิงก์ส่งงานโดยไม่มีใครรู้
+      await supabase.from('banners').delete().eq('id', banner.id);
+      return dbErrorResponse('banners.create_delivery', deliveryError, 500);
     }
+
+    deliveryToken = token;
   }
 
   revalidateTag('banners', { expire: 0 });
@@ -274,21 +247,44 @@ async function updateBanner(req: NextRequest) {
   }
 
   if (body.action === 'reorder_pinned' && Array.isArray(body.orderedBannerIds)) {
-    const ids = body.orderedBannerIds.map((id: unknown) => String(id));
+    const ids = toUniqueStringArray(body.orderedBannerIds);
     const categoryId = body.categoryId ? String(body.categoryId).trim() : '';
 
     if (!categoryId) {
       return jsonNoStore({ error: 'Missing categoryId' }, { status: 400 });
     }
+    if (ids.length > MAX_PINNED_PER_CATEGORY) {
+      return jsonNoStore(
+        { error: `ปักหมุดได้ไม่เกิน ${MAX_PINNED_PER_CATEGORY} รูปต่อหมวด` },
+        { status: 400 }
+      );
+    }
 
-    const { data: rows } = await supabase
+    const { data: rows, error: rowsError } = await supabase
       .from('banners')
-      .select('id, pinned_category_ids, pin_orders')
+      .select('id, category_ids, pinned_category_ids, pin_orders')
       .in('id', ids);
 
-    const byId = new Map((rows ?? []).map((r) => [r.id, r]));
+    if (rowsError) {
+      return dbErrorResponse('banners.reorder_pinned.fetch', rowsError, 500);
+    }
 
-    await Promise.all(
+    const byId = new Map((rows ?? []).map((r) => [r.id, r]));
+    // ทุก id ต้องเป็นรูปที่อยู่ในหมวดนี้จริง เพื่อไม่ให้ปักหมุดข้ามหมวด
+    for (const id of ids) {
+      const existing = byId.get(id);
+      const inCategory = toUniqueStringArray(existing?.category_ids).includes(
+        categoryId
+      );
+      if (!existing || !inCategory) {
+        return jsonNoStore(
+          { error: 'มีรูปที่ไม่ได้อยู่ในหมวดนี้รวมอยู่ในรายการจัดลำดับ' },
+          { status: 400 }
+        );
+      }
+    }
+
+    const results = await Promise.all(
       ids.map((id: string, idx: number) => {
         const existing = byId.get(id);
         const nextPinnedCats = Array.from(
@@ -310,6 +306,11 @@ async function updateBanner(req: NextRequest) {
           .eq('id', id);
       })
     );
+
+    const failed = results.find((r) => r.error);
+    if (failed?.error) {
+      return dbErrorResponse('banners.reorder_pinned', failed.error, 500);
+    }
 
     revalidateTag('banners', { expire: 0 });
     return jsonNoStore({ ok: true });
@@ -343,7 +344,7 @@ async function updateBanner(req: NextRequest) {
       );
     }
 
-    await Promise.all(
+    const bulkResults = await Promise.all(
       existingRows.map((row) => {
         const currentIds: string[] =
           Array.isArray(row.category_ids) && row.category_ids.length > 0
@@ -386,6 +387,11 @@ async function updateBanner(req: NextRequest) {
           .eq('id', row.id);
       })
     );
+
+    const bulkFailed = bulkResults.find((r) => r.error);
+    if (bulkFailed?.error) {
+      return dbErrorResponse('banners.bulk_update_categories', bulkFailed.error, 500);
+    }
 
     revalidateTag('banners', { expire: 0 });
     return jsonNoStore({ ok: true, updatedCount: existingRows.length });
@@ -568,6 +574,19 @@ async function deleteBanner(req: NextRequest) {
       .select('original_r2_key')
       .eq('banner_id', id),
   ]);
+
+  // ปิดลิงก์ส่งงานทั้งหมดของผลงานนี้ก่อนลบ เพื่อไม่ให้ลูกค้าเห็นหน้าว่าใช้ได้
+  // แต่กดดาวน์โหลดแล้วเจอ error จาก R2
+  const nowIso = new Date().toISOString();
+  const { error: expireError } = await supabase
+    .from('deliveries')
+    .update({ expires_at: nowIso })
+    .eq('banner_id', id)
+    .gt('expires_at', nowIso);
+
+  if (expireError) {
+    return dbErrorResponse('banners.expire_deliveries', expireError, 500);
+  }
 
   const { error } = await supabase.from('banners').delete().eq('id', id);
   if (error) {
